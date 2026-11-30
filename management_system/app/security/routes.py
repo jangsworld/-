@@ -90,14 +90,21 @@ async def login(request: Request):
         return _forget_device(request, _set_cookie(_welcome(nxt), token))
     if not method:
         return _forget_device(request, _set_cookie(_go("/account/2fa"), token))
-    msg = ""
+    msg, use = "", ""
     if method == "email":
         try:
             to, sent = mfa.send_code(user, request.state.ip, ua=request.headers.get("user-agent", ""))      # 유효한 번호가 있으면 다시 보내지 않음
             msg = f"{to} 로 인증번호를 보냈습니다" if sent else "이미 보낸 인증번호가 아직 유효합니다. 메일함을 확인해 주세요"
         except mfa.MfaError as ex:
-            msg = str(ex)
-    return _forget_device(request, _set_cookie(_go("/login/2fa?next=" + quote(nxt), msg), token))
+            msg, use = _mail_failed(user, ex)
+    return _forget_device(request, _set_cookie(_go("/login/2fa?next=" + quote(nxt) + use, msg), token))
+
+
+def _mail_failed(user, ex) -> tuple[str, str]:
+    """인증 메일을 못 보냈을 때: 인증 앱이 있으면 바로 앱 화면으로."""
+    if user["totp_enabled"] and isinstance(ex, mfa.MailDown):
+        return "인증 메일을 보내지 못했습니다. 인증 앱의 6자리 숫자로 확인해 주세요", "&use=app"
+    return str(ex), ""
 
 
 def _welcome(nxt: str):
@@ -159,10 +166,10 @@ async def login_2fa_send(request: Request):
         return _go(nxt)
     try:
         to, _ = mfa.send_code(user, request.state.ip, force=True, ua=request.headers.get("user-agent", ""))
-        msg = f"{to} 로 인증번호를 다시 보냈습니다"
+        msg, use = f"{to} 로 인증번호를 다시 보냈습니다", ""
     except mfa.MfaError as ex:
-        msg = str(ex)
-    return _go("/login/2fa?next=" + quote(nxt), msg)
+        msg, use = _mail_failed(user, ex)
+    return _go("/login/2fa?next=" + quote(nxt) + use, msg)
 
 
 @router.post("/login/2fa")
@@ -303,7 +310,8 @@ def twofa_page(request: Request):
         execute("UPDATE users SET totp_secret=?, totp_enabled=0 WHERE id=?", (enc(secret), u["id"]))
     return _r(request, "auth/twofa.html", {"enabled": False, "u": u, "secret": secret,
                                            "uri": auth.totp_uri(u["username"], secret),
-                                           "forced": not request.state.session["mfa_passed"]})
+                                           "forced": not request.state.session["mfa_passed"],
+                                           "backup": request.state.session["mfa_passed"] and mfa.need_app(u)})
 
 
 @router.post("/account/2fa")
@@ -335,7 +343,7 @@ def users_page(request: Request):
     for x in users:
         x["mfa_now"] = mfa.method_for(x)
     return _r(request, "auth/users.html", {"users": users, "roles": auth.ROLES, "active_menu": "admin.users",
-                                           "temp": temp, "temp_user": temp_user, "methods": mfa.METHODS,
+                                           "temp": temp, "temp_user": temp_user, "methods": mfa.MODES,
                                            "mfa_method": mfa.system_method(), "mail_ok": mailer.configured(),
                                            "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
 
@@ -345,13 +353,15 @@ async def mfa_method_save(request: Request):
     from app import mailer
     from app.db import set_setting
     f = await request.form()
-    m = "app" if f.get("method") == "app" else "email"
-    if m == "email" and not mailer.configured():
+    m = str(f.get("method") or "")
+    m = m if m in mfa.MODES else "email"
+    if m in ("email", "both") and not mailer.configured():
         return _go("/admin/users", "메일 발송 설정(회사정보·환경설정 → 메일)을 먼저 해 주세요")
     set_setting("mfa_method", m)
     mfa.drop_trust()
-    audit("auth", "2단계 인증 방식 변경", "", mfa.METHODS[m])
-    return _go("/admin/users", f"2단계 인증 방식을 '{mfa.METHODS[m]}'(으)로 바꿨습니다")
+    audit("auth", "2단계 인증 방식 변경", "", mfa.MODES[m])
+    extra = " 인증 앱이 없는 사용자는 다음 로그인 때 메일로 확인한 뒤 앱 등록 화면이 나옵니다" if m == "both" else ""
+    return _go("/admin/users", f"2단계 인증 방식을 '{mfa.MODES[m]}'(으)로 바꿨습니다.{extra}")
 
 
 def _temp_redirect(request, username, pw, msg):

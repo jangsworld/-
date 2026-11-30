@@ -45,12 +45,23 @@ def mask(email: str | None) -> str:
     return (m.group(1) + "***" + m.group(2)) if m else ""
 
 
+# 관리자가 고르는 2단계 인증 방식 (사용자 관리 화면)
+#  both: 메일 인증번호가 기본, 인증 앱도 모두 등록 — 메일이 안 되면(앱 비밀번호 변경 등) 앱으로 로그인 (2026-11-30 이사님 요청)
+MODES = {"email": "메일 인증번호", "both": "메일 + 인증 앱 (둘 다 사용)", "app": "인증 앱"}
+
+
 def system_method() -> str:
-    return "app" if get_settings().get("mfa_method") == "app" else "email"
+    m = get_settings().get("mfa_method")
+    return m if m in MODES else "email"
 
 
 def email_ready(user: dict) -> bool:
-    return system_method() == "email" and mailer.configured() and bool(EMAIL_RE.match(str(user.get("email") or "")))
+    return system_method() in ("email", "both") and mailer.configured() and bool(EMAIL_RE.match(str(user.get("email") or "")))
+
+
+def need_app(user: dict) -> bool:
+    """'메일 + 인증 앱' 방식인데 아직 인증 앱을 등록하지 않은 사용자 (메일로 로그인한 뒤 등록 화면으로 안내)."""
+    return system_method() == "both" and not user.get("totp_enabled")
 
 
 def method_for(user: dict) -> str | None:
@@ -65,6 +76,10 @@ def method_for(user: dict) -> str | None:
 # ── 메일 인증번호 ──────────────────────────────────────────────────────
 class MfaError(Exception):
     pass
+
+
+class MailDown(MfaError):
+    """메일 서버 문제로 인증 메일을 못 보냄 (앱 비밀번호 변경 등) — 인증 앱이 있으면 앱으로 넘김."""
 
 
 MAIL_TAG = "BMS시스템"      # 제목 머리말·보내는 사람 이름 (FUND시스템·CPO 와 같은 형식)
@@ -238,7 +253,7 @@ def send_code(user: dict, ip: str, force: bool = False, ua: str = "") -> tuple[s
                     inline=logo)
     except mailer.MailError as ex:
         audit("auth", "로그인 인증 메일 실패", user["username"], str(ex)[:60])
-        raise MfaError("인증 메일을 보내지 못했습니다. 인증 앱으로 확인하거나 관리자에게 알려 주세요.") from ex
+        raise MailDown("인증 메일을 보내지 못했습니다. 인증 앱으로 확인하거나 관리자에게 알려 주세요.") from ex
     sends.append(_ts(now))
     execute("UPDATE mfa_state SET code_mac=?, code_exp=?, code_tries=0, sends=? WHERE user_id=?",
             (_code_mac(user["id"], code), _ts(now + timedelta(minutes=CODE_MINUTES)), ",".join(sends), user["id"]))

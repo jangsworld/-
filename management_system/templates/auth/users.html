@@ -12,12 +12,14 @@
   <div class="col-12"><form class="card" method="post" action="/admin/mfa-method"><div class="card-body d-flex flex-wrap gap-3 align-items-center">
     <div><div class="fw-semibold"><i class="bi bi-shield-lock me-1"></i>2단계 인증 방식</div>
       <div class="help">메일: 로그인할 때 회사 메일로 6자리 번호를 보냅니다 (3분 유효). 메일 주소가 없거나 메일 발송이 안 되면 인증 앱으로 넘어갑니다.<br>
-        2단계 인증은 로그인할 때마다 확인합니다.</div></div>
+        <b>메일 + 인증 앱</b>: 평소에는 메일로, 메일이 안 되면 인증 앱으로 로그인합니다. 모든 사용자가 인증 앱도 등록합니다(다음 로그인 때 등록 화면).</div></div>
     <select class="form-select form-select-sm w-auto ms-auto" name="method">{% for k, v in methods.items() %}<option value="{{ k }}" {{ 'selected' if mfa_method == k }}>{{ v }}</option>{% endfor %}</select>
     <button class="btn btn-sm btn-primary">저장</button>
-    {% if mfa_method == 'email' and not mail_ok %}<div class="w-100 small text-danger"><i class="bi bi-exclamation-triangle"></i> 메일 발송 설정이 없어 지금은 모두 인증 앱으로 확인합니다. <a href="/settings#mail">메일 설정</a></div>{% endif %}
+    {% if mfa_method in ('email', 'both') and not mail_ok %}<div class="w-100 small text-danger"><i class="bi bi-exclamation-triangle"></i> 메일 발송 설정이 없어 지금은 모두 인증 앱으로 확인합니다. <a href="/settings#mail">메일 설정</a></div>{% endif %}
     {% set no_mail = users|selectattr('is_active')|rejectattr('email')|map(attribute='display_name')|list %}
-    {% if mfa_method == 'email' and no_mail %}<div class="w-100 small text-warning-emphasis"><i class="bi bi-info-circle"></i> 인증 메일이 없는 사용자: {{ no_mail|join(', ') }} — 아래에서 회사 메일을 넣어 주세요.</div>{% endif %}
+    {% set no_app = users|selectattr('is_active')|rejectattr('totp_enabled')|map(attribute='display_name')|list %}
+    {% if mfa_method == 'both' and no_app %}<div class="w-100 small text-warning-emphasis"><i class="bi bi-phone"></i> 인증 앱 등록 전: {{ no_app|join(', ') }} — 다음 로그인 때 메일로 확인한 뒤 등록 화면이 나옵니다. 그 전까지는 메일이 안 되면 로그인할 수 없습니다.</div>{% endif %}
+    {% if mfa_method in ('email', 'both') and no_mail %}<div class="w-100 small text-warning-emphasis"><i class="bi bi-info-circle"></i> 인증 메일이 없는 사용자: {{ no_mail|join(', ') }} — 아래에서 회사 메일을 넣어 주세요.</div>{% endif %}
   </div></form></div>
   <div class="col-12"><div class="card">
     <div class="card-header d-flex">사용자 목록 <span class="badge text-bg-secondary ms-2">{{ users|length }}명</span><span class="help ms-auto">권장 운영 인원 5명 이하 · 퇴사자는 즉시 '중지'</span></div>
@@ -33,7 +35,7 @@
           <label class="small text-nowrap"><input type="checkbox" class="form-check-input" name="is_active" value="1" {% if u.is_active %}checked{% endif %}> 사용</label>
           <button class="btn btn-sm btn-outline-primary">저장</button></form></td>
         <td class="small text-nowrap">{% if u.mfa_now == 'email' %}<i class="bi bi-envelope-check text-success"></i> 메일{% elif u.mfa_now == 'app' %}<i class="bi bi-phone text-success"></i> 앱{% else %}<span class="text-danger">없음</span>{% endif %}
-          {% if u.totp_enabled and u.mfa_now == 'email' %}<span class="text-muted">+앱</span>{% endif %}</td>
+          {% if u.totp_enabled and u.mfa_now == 'email' %}<span class="text-success">+앱</span>{% elif mfa_method == 'both' and u.mfa_now == 'email' %}<span class="text-warning-emphasis">(앱 등록 전)</span>{% endif %}</td>
         <td class="small">{% if not u.is_active %}<span class="badge text-bg-secondary">중지</span>{% elif u.locked_until and u.locked_until > now %}<span class="badge text-bg-danger">잠김</span>{% elif u.must_change_pw %}<span class="badge text-bg-warning">비번변경 대기</span>{% else %}정상{% endif %}</td>
         <td class="small text-muted">{{ u.last_login_at or '-' }}<br>{{ u.last_login_ip or '' }}</td>
         <td class="text-end text-nowrap">

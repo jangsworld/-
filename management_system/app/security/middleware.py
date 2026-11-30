@@ -281,6 +281,9 @@ class SecurityMiddleware(BaseHTTPMiddleware):
                 return None if path.startswith("/account/2fa") else "/account/2fa"
         if user["must_change_pw"] or auth.password_expired(user):
             return None if path.startswith("/account/password") else "/account/password"
+        from app.security import mfa
+        if mfa.need_app(user):              # '메일 + 인증 앱': 메일로 확인한 뒤 인증 앱도 등록해야 들어감
+            return None if path.startswith("/account/2fa") else "/account/2fa"
         return None
 
     @staticmethod
