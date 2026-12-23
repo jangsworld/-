@@ -234,7 +234,7 @@ def panel_fragment(request: Request, menu: str, ref_id: int, next: str = ""):   
 
 @router.post("/{menu}/{ref_id}/op")
 async def op(request: Request, menu: str, ref_id: int):
-    """탐색기 동작: 새 폴더(mkdir) · 옮기기(move) · 이름 바꾸기(rename, rename_dir) · 지우기(trash, trash_dir)."""
+    """탐색기 동작: 새 폴더(mkdir) · 옮기기(move, move_dir) · 이름 바꾸기(rename, rename_dir) · 지우기(trash, trash_dir) · 복사해 붙여넣기(copy)."""
     _guard(request, menu, ref_id)
     try:
         b = await request.json()
@@ -248,6 +248,8 @@ async def op(request: Request, menu: str, ref_id: int):
             "trash": lambda: archive_ops.trash_files(menu, ref_id, ids),
             "accept": lambda: archive_ops.accept_edit(menu, ref_id, ids[0] if ids else 0),
             "trash_dir": lambda: archive_ops.trash_dir(menu, ref_id, b.get("dir")),
+            "move_dir": lambda: archive_ops.move_dir(menu, ref_id, b.get("path"), b.get("dir")),
+            "copy": lambda: _copy(request, menu, ref_id, b, ids),
         }
     except (ValueError, TypeError, AttributeError):
         return JSONResponse({"ok": False, "msg": "잘못된 요청입니다"}, status_code=400)
@@ -257,6 +259,50 @@ async def op(request: Request, menu: str, ref_id: int):
         return {"ok": True, "msg": await run_in_threadpool(calls[kind])}
     except archive.ArchiveError as ex:
         return {"ok": False, "msg": str(ex)}
+
+
+def _copy(request: Request, menu: str, ref_id: int, b: dict, ids: list[int]) -> str:
+    """복사해 둔 곳(src = '메뉴/번호')도 이 사람이 볼 수 있는 건이어야 함."""
+    m = re.fullmatch(r"([a-z]+\.[a-z]+)/(\d{1,9})", str(b.get("src") or ""))
+    if not m:
+        raise archive.ArchiveError("복사해 둔 곳을 알 수 없습니다. 다시 복사해 주세요")
+    src_menu, src_ref = m.group(1), int(m.group(2))
+    if not archive.allowed(src_menu, _role(request)) or not archive.target(src_menu, src_ref):
+        raise archive.ArchiveError("복사해 둔 곳을 볼 권한이 없거나 그 건이 없습니다")
+    # 볼 수 있는 사람이 다른 메뉴로는 붙이지 않음 (인사 서류가 총무 담당자에게 보이게 되는 일을 막음)
+    if src_menu != menu and set(archive.MENUS[src_menu][2]) != set(archive.MENUS[menu][2]):
+        raise archive.ArchiveError(f"'{archive.MENUS[src_menu][1]}' 서류는 볼 수 있는 사람이 다른 '{archive.MENUS[menu][1]}'에는 붙여 넣을 수 없습니다 (개인정보 보호)")
+    dirs = [str(x) for x in (b.get("dirs") or [])][:200]
+    return archive_ops.copy(menu, ref_id, src_menu, src_ref, ids, dirs, b.get("dir"))
+
+
+@router.get("/{menu}/{ref_id}/zip")
+def zip_download(request: Request, menu: str, ref_id: int, ids: str = "", dirs: str = ""):
+    """여러 파일·폴더를 압축 파일 하나로 내려받기. ids = '1,2,3', dirs = JSON 목록 (폴더 경로)."""
+    import json
+    _guard(request, menu, ref_id)
+    try:
+        id_list = [int(x) for x in ids.split(",") if x.strip()][:2000]
+        dir_list = [str(x) for x in (json.loads(dirs) if dirs else [])][:200]
+    except (ValueError, TypeError):
+        raise HTTPException(400, "잘못된 요청입니다") from None
+    try:
+        tmp, name, _n = archive_ops.zip_items(menu, ref_id, id_list, dir_list)
+    except archive.ArchiveError as ex:
+        raise HTTPException(409, str(ex)) from ex
+
+    def stream():
+        try:
+            while True:
+                chunk = tmp.read(1024 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            tmp.close()
+    from fastapi.responses import StreamingResponse
+    return StreamingResponse(stream(), media_type="application/zip", headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name), "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 
 
 @router.post("/{menu}/{ref_id}/claim")

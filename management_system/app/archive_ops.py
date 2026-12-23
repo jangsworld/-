@@ -254,6 +254,175 @@ def trash_files(menu: str, ref_id: int, att_ids) -> str:
     return f"{n}개를 지웠습니다 (파일은 보관함의 '_삭제함' 폴더로 옮겼습니다)"
 
 
+def _copy_name(name: str, taken: set[str]) -> str:
+    """붙여 넣는 자리에 같은 이름이 있으면 '이름 - 복사본', '이름 - 복사본 (2)' …"""
+    if name.lower() not in taken:
+        return name
+    stem, ext = os.path.splitext(name)
+    for k in range(1, 200):
+        n = f"{stem} - 복사본{'' if k == 1 else f' ({k})'}{ext}"
+        if n.lower() not in taken:
+            return n
+    raise ArchiveError("같은 이름의 복사본이 너무 많습니다")
+
+
+COPY_MAX_FILES, COPY_MAX_MB = 1000, 2048       # 한 번에 붙여 넣을 수 있는 양
+
+
+def copy(menu: str, ref_id: int, src_menu: str, src_ref: int, att_ids, dirs, dest) -> str:
+    """복사해 붙여넣기. 원본(src_menu/src_ref 건)의 파일·폴더를 이 건의 dest 폴더에 새 서류로 저장 (원본은 그대로)."""
+    dest = clean_dir(menu, dest)
+    ids = [int(x) for x in list(att_ids)[:COPY_MAX_FILES]]
+    dirs = [clean_dir(src_menu, d) for d in list(dirs)[:200]]
+    if any(not d for d in dirs):
+        raise ArchiveError("맨 위 폴더는 통째로 복사할 수 없습니다. 안의 파일·폴더를 골라 주세요")
+    if src_menu == menu and int(src_ref) == int(ref_id) and any(dest == d or dest.startswith(d + "/") for d in dirs):
+        raise ArchiveError("폴더를 자기 안으로는 복사할 수 없습니다")
+    src_rows = query("SELECT * FROM attachments WHERE menu=? AND ref_id=? AND deleted_at IS NULL", (src_menu, int(src_ref)))
+    by_id = {a["id"]: a for a in src_rows}
+    plan: list[tuple[dict, str]] = []          # (원본 서류, 붙일 하위 폴더)
+    new_dirs: list[str] = []
+    for i in ids:
+        if i not in by_id:
+            raise ArchiveError("복사할 파일을 찾을 수 없습니다 (새로 고침 뒤 다시 복사해 주세요)")
+        plan.append((by_id[i], dest))
+    t, _rel, full = _base(menu, ref_id)
+    taken_dirs = set(archive.subdirs(menu, ref_id))
+    all_src_dirs = archive.subdirs(src_menu, src_ref)
+    for d in dirs:
+        base_name = d.rsplit("/", 1)[-1]
+        top = (dest + "/" if dest else "")
+        name = base_name
+        k = 1
+        while (top + name) in taken_dirs:
+            k += 1
+            name = f"{base_name} - 복사본" + ("" if k == 2 else f" ({k - 1})")
+        newtop = clean_dir(menu, top + name)
+        taken_dirs.add(newtop)
+        new_dirs.append(newtop)
+        for sd in all_src_dirs:                                 # 빈 폴더까지 같은 모양으로
+            if sd.startswith(d + "/"):
+                new_dirs.append(clean_dir(menu, newtop + sd[len(d):]))
+        for a in src_rows:
+            sub = a.get("subdir") or ""
+            if sub == d or sub.startswith(d + "/"):
+                plan.append((a, clean_dir(menu, newtop + sub[len(d):])))
+    if not plan and not new_dirs:
+        raise ArchiveError("붙여 넣을 것이 없습니다")
+    if len(plan) > COPY_MAX_FILES:
+        raise ArchiveError(f"한 번에 파일 {COPY_MAX_FILES:,}개까지 복사할 수 있습니다. 나눠서 해 주세요")
+    if sum(a["size"] for a, _ in plan) > COPY_MAX_MB * 1024 * 1024:
+        raise ArchiveError(f"한 번에 {COPY_MAX_MB // 1024}GB까지 복사할 수 있습니다. 나눠서 해 주세요")
+    if dest:
+        d_full = _path(full, dest)
+        if not os.path.isdir(d_full):
+            raise ArchiveError("붙여 넣을 폴더를 찾을 수 없습니다 (새로 고침을 눌러 주세요)")
+    names: dict[str, set[str]] = {}
+    for a in query("SELECT orig_name, subdir FROM attachments WHERE menu=? AND ref_id=? AND deleted_at IS NULL", (menu, int(ref_id))):
+        names.setdefault(a["subdir"] or "", set()).add(a["orig_name"].lower())
+    ok, errs = 0, []
+    for nd in new_dirs:
+        try:
+            os.makedirs(_path(full, nd), exist_ok=True)
+        except OSError as ex:
+            raise ArchiveError(f"폴더를 만들지 못했습니다: {ex.__class__.__name__}") from ex
+    for a, sub in plan:
+        try:
+            raw = read_fresh(a)
+            taken = names.setdefault(sub, set())
+            nm = _copy_name(a["orig_name"], taken)
+            archive.save(menu, ref_id, nm, raw, a.get("note") or "", sub)
+            taken.add(nm.lower())
+            ok += 1
+        except ArchiveError as ex:
+            errs.append(f"{a['orig_name']}: {ex}")
+    _log(menu, "서류 복사해 붙여 넣음", t, f"{ok}개 → {dest or '맨 위 폴더'} (원본 {MENUS[src_menu][1]} #{src_ref})")
+    if errs and not ok and not new_dirs:
+        raise ArchiveError(" / ".join(errs[:3]))
+    what = f"파일 {ok}개" + (f"·폴더 {len(dirs)}개" if dirs else "")
+    return f"{what}를 붙여 넣었습니다" + ((" · 복사하지 못한 파일 — " + " / ".join(errs[:3])) if errs else "")
+
+
+def move_dir(menu: str, ref_id: int, path, dest) -> str:
+    """폴더를 다른 폴더 안으로 (안의 서류까지 함께)."""
+    sub, dest = clean_dir(menu, path), clean_dir(menu, dest)
+    if not sub:
+        raise ArchiveError("맨 위 폴더는 옮길 수 없습니다")
+    if dest == sub or dest.startswith(sub + "/"):
+        raise ArchiveError("폴더를 자기 안으로는 옮길 수 없습니다")
+    name = sub.rsplit("/", 1)[-1]
+    new = clean_dir(menu, (dest + "/" if dest else "") + name)
+    if new == sub:
+        return "바뀐 것이 없습니다"
+    with FS_LOCK:
+        t, rel, full = _base(menu, ref_id)
+        src, dst = _path(full, sub), _path(full, new)
+        if not os.path.isdir(src):
+            raise ArchiveError("폴더를 찾을 수 없습니다 (새로 고침을 눌러 주세요)")
+        if dest and not os.path.isdir(_path(full, dest)):
+            raise ArchiveError("옮길 폴더를 찾을 수 없습니다 (새로 고침을 눌러 주세요)")
+        if len(new.split("/")) + max((len(d.split("/")) - len(sub.split("/")) for d in archive.subdirs(menu, ref_id) if d.startswith(sub + "/")), default=0) > MAX_DEPTH:
+            raise ArchiveError(f"폴더는 {MAX_DEPTH}단계까지만 둘 수 있습니다")
+        rows = _under(f"{rel}/{sub}")
+        _only_mine(menu, ref_id, rows)
+        _rename(src, dst)
+        with batch():
+            for a in rows:
+                rp = f"{rel}/{new}" + a["rel_path"][len(f"{rel}/{sub}"):]
+                execute("UPDATE attachments SET rel_path=?, subdir=? WHERE id=?", (rp, rp[len(rel) + 1:].rsplit("/", 1)[0], a["id"]))
+        _log(menu, "폴더 옮김", t, f"{sub} → {dest or '맨 위 폴더'}")
+    return f"'{name}' 폴더를 옮겼습니다"
+
+
+ZIP_MAX_FILES, ZIP_MAX_MB = 2000, 2048
+
+
+def zip_items(menu: str, ref_id: int, att_ids, dirs):
+    """골라 받은 파일·폴더를 압축 파일 하나로 (임시 파일). (임시 파일 객체, 파일 이름, 개수)."""
+    import tempfile
+    import zipfile
+    t, _rel, _full = _base(menu, ref_id)
+    ids = {int(x) for x in list(att_ids)[:ZIP_MAX_FILES]}
+    dirs = [clean_dir(menu, d) for d in list(dirs)[:200]]
+    rows = query("SELECT * FROM attachments WHERE menu=? AND ref_id=? AND deleted_at IS NULL", (menu, int(ref_id)))
+    pick: list[tuple[dict, str]] = []
+    for a in rows:
+        sub = a.get("subdir") or ""
+        if a["id"] in ids:
+            pick.append((a, a["orig_name"]))
+            continue
+        for d in dirs:
+            if not d or sub == d or sub.startswith(d + "/"):
+                base = d.rsplit("/", 1)[-1] if d else _safe_top(t)
+                rest = sub[len(d):].strip("/") if d else sub
+                pick.append((a, "/".join(x for x in (base, rest, a["orig_name"]) if x)))
+                break
+    if not pick:
+        raise ArchiveError("내려받을 파일이 없습니다 (빈 폴더입니다)")
+    if len(pick) > ZIP_MAX_FILES or sum(a["size"] for a, _ in pick) > ZIP_MAX_MB * 1024 * 1024:
+        raise ArchiveError(f"한 번에 파일 {ZIP_MAX_FILES:,}개·{ZIP_MAX_MB // 1024}GB까지 압축해 받을 수 있습니다. 나눠서 받아 주세요")
+    tmp = tempfile.TemporaryFile()
+    used: set[str] = set()
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
+        for a, arc in pick:
+            stem, ext = os.path.splitext(arc)
+            n, k = arc, 1
+            while n.lower() in used:
+                k += 1
+                n = f"{stem} ({k}){ext}"
+            used.add(n.lower())
+            z.writestr(n, read_fresh(a))
+    tmp.seek(0)
+    first = pick[0][1].split("/")[0]
+    name = (os.path.splitext(first)[0] if len(pick) == 1 or len({p.split('/')[0] for _, p in pick}) == 1 else f"{os.path.splitext(first)[0]} 외 {len({p.split('/')[0] for _, p in pick}) - 1}개") + ".zip"
+    audit("files", "서류 압축해 내려받음", f"{MENUS[menu][1]} {t['title']}"[:120], f"{len(pick)}개")
+    return tmp, name, len(pick)
+
+
+def _safe_top(t: dict) -> str:
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(t.get("title") or "서류"))[:60]
+
+
 # ── NAS 에 직접 넣은 파일을 자동으로 대장에 ─────────────────────────────
 _seen: dict[str, tuple] = {}                  # 경로 → (크기·시각, 처음 본 때, 거절 여부)
 

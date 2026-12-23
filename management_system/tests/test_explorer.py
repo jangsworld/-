@@ -416,7 +416,7 @@ def test_preview_and_thumb(client, cid):
     assert max(Image.open(io.BytesIO(t.content)).size) <= 220
     assert client.get(f"/files/thumb/{it['문서.pdf']['id']}").status_code == 404
     frag = client.get(f"/files/ga.contracts/{i}/panel").text
-    assert "<html" not in frag and "data-fx" in frag and 'data-view="pdf"' in frag and "서류 올리기" in frag
+    assert "<html" not in frag and "data-fx" in frag and 'data-view="pdf"' in frag and "data-fx-pick" in frag and "새로 만들기" in frag
 
 
 class _Clock2(_Clock):
@@ -727,3 +727,79 @@ def test_more_kinds_and_sizes(client, cid, clock, monkeypatch):
     with TestClient(app) as v:
         _login(v, "ex_view")
         assert v.get(f"/files/view/{it['스캔.tiff']['id']}").status_code == 404
+
+
+# ── CPO 탐색기처럼: 복사해 붙여넣기 · 폴더 옮기기 · 압축해 내려받기 ──
+def test_copy_paste_move_dir_zip(client, cid):
+    import zipfile
+    i, j = cid("복사 원본"), cid("복사 받는 곳")
+    assert _op(client, i, op="mkdir", dir="", name="증빙").json()["ok"] and _op(client, i, op="mkdir", dir="증빙", name="빈칸").json()["ok"]
+    assert _up(client, i, "계약서.pdf")["ok"] and _up(client, i, "영수증.pdf", b"%PDF-1.4\n%%EOF r", d="증빙")["ok"]
+    a = _items(i)
+    # 같은 건 같은 폴더에 붙이면 '복사본'
+    r = _op(client, i, op="copy", src=f"ga.contracts/{i}", ids=[a["계약서.pdf"]["id"]], dirs=[], dir="").json()
+    assert r["ok"] and "계약서 - 복사본.pdf" in _items(i) and archive.read(_items(i)["계약서 - 복사본.pdf"]) == PDF
+    # 폴더째 다른 건으로 (빈 하위 폴더까지), 원본은 그대로
+    r = _op(client, j, op="copy", src=f"ga.contracts/{i}", ids=[a["계약서.pdf"]["id"]], dirs=["증빙"], dir="").json()
+    assert r["ok"], r
+    b = _items(j)
+    assert set(b) == {"계약서.pdf", "영수증.pdf"} and b["영수증.pdf"]["subdir"] == "증빙" and os.path.isdir(os.path.join(_base(j), "증빙", "빈칸"))
+    assert len(_items(i)) == 3
+    # 두 번 붙이면 폴더도 '복사본'
+    assert _op(client, j, op="copy", src=f"ga.contracts/{i}", ids=[], dirs=["증빙"], dir="").json()["ok"]
+    assert "증빙 - 복사본" in {r2["subdir"] for r2 in archive.items("ga.contracts", j)}
+    # 자기 안으로 복사·이상한 원본·보이지 않는 원본은 거절
+    assert not _op(client, i, op="copy", src=f"ga.contracts/{i}", ids=[], dirs=["증빙"], dir="증빙/빈칸").json()["ok"]
+    assert not _op(client, j, op="copy", src="../x", ids=[1], dirs=[], dir="").json()["ok"]
+    assert not _op(client, j, op="copy", src=f"ga.contracts/{i}", ids=[b["계약서.pdf"]["id"]], dirs=[], dir="").json()["ok"]      # j 의 파일을 i 것이라 속임
+    assert not _op(client, j, op="copy", src=f"ga.contracts/{i}", ids=[], dirs=["../.."], dir="").json()["ok"]
+    # 폴더 옮기기: 안의 서류 위치가 따라감, 자기 안으로는 안 됨
+    assert _op(client, i, op="mkdir", dir="", name="보관").json()["ok"]
+    assert not _op(client, i, op="move_dir", path="증빙", dir="증빙/빈칸").json()["ok"]
+    r = _op(client, i, op="move_dir", path="증빙", dir="보관").json()
+    assert r["ok"], r
+    m = _items(i)["영수증.pdf"]
+    assert m["subdir"] == "보관/증빙" and archive.read(m) == b"%PDF-1.4\n%%EOF r" and os.path.isdir(os.path.join(_base(i), "보관", "증빙", "빈칸"))
+    assert not _op(client, i, op="move_dir", path="", dir="보관").json()["ok"]
+    # 압축해 내려받기: 고른 파일 + 폴더(안쪽 경로 그대로)
+    z = client.get(f"/files/ga.contracts/{i}/zip", params={"ids": str(_items(i)["계약서.pdf"]["id"]), "dirs": '["보관"]'})
+    assert z.status_code == 200 and z.headers["content-type"] == "application/zip" and z.headers["cache-control"] == "no-store"
+    names = set(zipfile.ZipFile(io.BytesIO(z.content)).namelist())
+    assert names == {"계약서.pdf", "보관/증빙/영수증.pdf"}
+    assert client.get(f"/files/ga.contracts/{i}/zip", params={"ids": "", "dirs": '["보관/증빙/빈칸"]'}).status_code == 409
+    assert client.get(f"/files/ga.contracts/{i}/zip", params={"dirs": '["../../.."]'}).status_code == 409
+    assert client.get(f"/files/ga.contracts/{i}/zip", params={"ids": "x"}).status_code == 400
+    acts = {r2["action"] for r2 in query("SELECT action FROM audit_logs WHERE module='files' ORDER BY id DESC LIMIT 40")}
+    assert {"서류 복사해 붙여 넣음", "폴더 옮김", "서류 압축해 내려받음"} <= acts
+
+
+def test_copy_zip_need_permission(client, cid):
+    i = cid("권한 시험")
+    assert _up(client, i, "비밀.pdf")["ok"]
+    aid = _items(i)["비밀.pdf"]["id"]
+    with TestClient(app) as v:
+        _login(v, "ex_view")
+        assert v.get(f"/files/ga.contracts/{i}/zip", params={"ids": str(aid)}).status_code in (403, 404)
+        assert v.post(f"/files/ga.contracts/{i}/op", json={"op": "copy", "src": f"ga.contracts/{i}", "ids": [aid], "dirs": [], "dir": ""}).status_code in (403, 404)
+
+
+def test_copy_hr_docs_not_to_other_menu(client, cid):
+    """인사 서류는 볼 수 있는 사람이 다른 메뉴(총무)로 복사해 붙일 수 없음. 같은 메뉴 안에서는 됨."""
+    from app.modules.hr import repo as hr
+    i = cid("인사 서류 받는 곳")
+    if not auth.query_one("SELECT 1 FROM users WHERE username='ex_hradm'"):
+        auth.create_user("ex_hradm", "ex_hradm", "admin", "Strong-Pass-123!", must_change=False)
+    eid = hr.create_employee({"emp_no": "T9901", "name": "복사시험", "hire_date": "2026-01-01", "employment_type": "정규직", "company": "1"})
+    try:
+        with TestClient(app) as a:
+            _login(a, "ex_hradm")
+            r = a.post(f"/files/hr.employees/{eid}/upload", data={"dir": ""}, files={"files": ("신분증.pdf", PDF, "application/pdf")}, headers={"x-fx": "1"}).json()
+            assert r["ok"], r
+            aid = archive.items("hr.employees", eid)[0]["id"]
+            r = a.post(f"/files/ga.contracts/{i}/op", json={"op": "copy", "src": f"hr.employees/{eid}", "ids": [aid], "dirs": [], "dir": ""}).json()
+            assert not r["ok"] and "개인정보" in r["msg"] and not archive.items("ga.contracts", i)
+            r = a.post(f"/files/hr.employees/{eid}/op", json={"op": "copy", "src": f"hr.employees/{eid}", "ids": [aid], "dirs": [], "dir": ""}).json()
+            assert r["ok"] and len(archive.items("hr.employees", eid)) == 2, r
+    finally:
+        execute("DELETE FROM attachments WHERE menu='hr.employees' AND ref_id=?", (eid,))
+        execute("DELETE FROM employees WHERE id=?", (eid,))

@@ -248,13 +248,11 @@
 </form>
 
 {% elif tab == 'files' %}
-<div class="row g-3">
-  <div class="col-lg-4"><div class="card h-100"><div class="card-header">필수서류 제출 현황 <span class="help">파일 이름에 서류 이름이 들어 있으면 제출로 봅니다</span></div>
-    <ul class="list-group list-group-flush small">{% for d in doc_status %}
-      <li class="list-group-item d-flex gap-2 align-items-center">{% if d.file %}<i class="bi bi-check-circle-fill text-success"></i>{% else %}<i class="bi bi-exclamation-circle text-danger"></i>{% endif %}
-        <span>{{ d.label }}</span><span class="ms-auto text-muted text-truncate" style="max-width:55%">{{ d.file or '미제출' }}</span></li>{% endfor %}</ul></div></div>
-  <div class="col-lg-8">{% if fp %}{% include "_files_panel.html" %}{% else %}<div class="card h-100"><div class="card-body text-muted small">서류 보관함을 열 수 없습니다.</div></div>{% endif %}</div>
-</div>
+<div class="card mb-3"><div class="card-header py-2">필수서류 제출 현황 <span class="help">파일 이름에 서류 이름이 들어 있으면 제출로 봅니다</span>
+  <span class="badge text-bg-light border ms-1">{{ doc_status|selectattr('file')|list|length }} / {{ doc_status|length }}</span></div>
+  <div class="card-body py-2 d-flex flex-wrap gap-2 small">{% for d in doc_status %}
+    <span class="doc-chip {{ 'ok' if d.file else 'no' }}" title="{{ d.file or '미제출' }}">{% if d.file %}<i class="bi bi-check-circle-fill text-success"></i>{% else %}<i class="bi bi-exclamation-circle text-danger"></i>{% endif %} {{ d.label }}</span>{% endfor %}</div></div>
+{% if fp %}{% include "_files_panel.html" %}{% else %}<div class="card"><div class="card-body text-muted small">서류 보관함을 열 수 없습니다.</div></div>{% endif %}
 
 {% elif tab == 'check' %}
 <div class="row g-3">
