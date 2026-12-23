@@ -269,9 +269,7 @@ def _copy(request: Request, menu: str, ref_id: int, b: dict, ids: list[int]) -> 
     src_menu, src_ref = m.group(1), int(m.group(2))
     if not archive.allowed(src_menu, _role(request)) or not archive.target(src_menu, src_ref):
         raise archive.ArchiveError("복사해 둔 곳을 볼 권한이 없거나 그 건이 없습니다")
-    # 볼 수 있는 사람이 다른 메뉴로는 붙이지 않음 (인사 서류가 총무 담당자에게 보이게 되는 일을 막음)
-    if src_menu != menu and set(archive.MENUS[src_menu][2]) != set(archive.MENUS[menu][2]):
-        raise archive.ArchiveError(f"'{archive.MENUS[src_menu][1]}' 서류는 볼 수 있는 사람이 다른 '{archive.MENUS[menu][1]}'에는 붙여 넣을 수 없습니다 (개인정보 보호)")
+    # 메뉴가 달라도 붙여 넣을 수 있음 (경영관리부 모두가 인사·총무·회계·재무를 함께 함, 12/23 이사님)
     dirs = [str(x) for x in (b.get("dirs") or [])][:200]
     return archive_ops.copy(menu, ref_id, src_menu, src_ref, ids, dirs, b.get("dir"))
 

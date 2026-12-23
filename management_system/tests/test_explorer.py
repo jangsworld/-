@@ -783,8 +783,8 @@ def test_copy_zip_need_permission(client, cid):
         assert v.post(f"/files/ga.contracts/{i}/op", json={"op": "copy", "src": f"ga.contracts/{i}", "ids": [aid], "dirs": [], "dir": ""}).status_code in (403, 404)
 
 
-def test_copy_hr_docs_not_to_other_menu(client, cid):
-    """인사 서류는 볼 수 있는 사람이 다른 메뉴(총무)로 복사해 붙일 수 없음. 같은 메뉴 안에서는 됨."""
+def test_copy_hr_docs_to_other_menu(client, cid):
+    """인사 서류도 다른 메뉴(총무)로 복사해 붙일 수 있음(경영관리부 공용). 같은 메뉴 안에서도 됨."""
     from app.modules.hr import repo as hr
     i = cid("인사 서류 받는 곳")
     if not auth.query_one("SELECT 1 FROM users WHERE username='ex_hradm'"):
@@ -797,9 +797,10 @@ def test_copy_hr_docs_not_to_other_menu(client, cid):
             assert r["ok"], r
             aid = archive.items("hr.employees", eid)[0]["id"]
             r = a.post(f"/files/ga.contracts/{i}/op", json={"op": "copy", "src": f"hr.employees/{eid}", "ids": [aid], "dirs": [], "dir": ""}).json()
-            assert not r["ok"] and "개인정보" in r["msg"] and not archive.items("ga.contracts", i)
+            assert r["ok"] and len(archive.items("ga.contracts", i)) == 1, r
             r = a.post(f"/files/hr.employees/{eid}/op", json={"op": "copy", "src": f"hr.employees/{eid}", "ids": [aid], "dirs": [], "dir": ""}).json()
             assert r["ok"] and len(archive.items("hr.employees", eid)) == 2, r
     finally:
+        execute("DELETE FROM attachments WHERE menu='ga.contracts' AND ref_id=?", (i,))
         execute("DELETE FROM attachments WHERE menu='hr.employees' AND ref_id=?", (eid,))
         execute("DELETE FROM employees WHERE id=?", (eid,))
