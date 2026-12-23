@@ -804,3 +804,126 @@ def test_copy_hr_docs_to_other_menu(client, cid):
         execute("DELETE FROM attachments WHERE menu='ga.contracts' AND ref_id=?", (i,))
         execute("DELETE FROM attachments WHERE menu='hr.employees' AND ref_id=?", (eid,))
         execute("DELETE FROM employees WHERE id=?", (eid,))
+
+
+def test_trashbox_restore_and_previous_version(client, cid):
+    """지운 서류·바꿔 넣기 전 이전 판은 [삭제함]에 보이고 원래 폴더로 되살아남. 같은 이름이 있으면 '(되살림)'."""
+    i = cid("삭제함 시험")
+    assert _op(client, i, op="mkdir", dir="", name="증빙").json()["ok"]
+    assert _up(client, i, "영수증.pdf", d="증빙")["ok"]
+    old = _items(i)["영수증.pdf"]
+    assert _up(client, i, "영수증.pdf", b"%PDF-1.4\n%%EOF new", d="증빙")["ok"]            # 같은 이름으로 다시 올리고
+    r = _op(client, i, op="trash", ids=[old["id"]], why="replaced").json()                  # 먼저 있던 것은 이전 판으로
+    assert r["ok"] and "이전 판" in r["msg"], r
+    t = client.get(f"/files/ga.contracts/{i}/trash").json()
+    assert t["ok"] and [x["id"] for x in t["items"]] == [old["id"]] and t["items"][0]["trash_why"] == "바꿔 넣기" and t["items"][0]["subdir"] == "증빙"
+    r = _op(client, i, op="restore", ids=[old["id"]]).json()
+    assert r["ok"], r
+    rows = archive.items("ga.contracts", i)
+    assert len(rows) == 2 and {archive.read(x) for x in rows} == {PDF, b"%PDF-1.4\n%%EOF new"} and all(x["subdir"] == "증빙" for x in rows)
+    assert client.get(f"/files/ga.contracts/{i}/trash").json()["items"] == []
+    # 폴더째 지운 것도 되살림 (폴더가 다시 생김)
+    assert _op(client, i, op="trash_dir", dir="증빙").json()["ok"] and not archive.items("ga.contracts", i)
+    ids = [x["id"] for x in client.get(f"/files/ga.contracts/{i}/trash").json()["items"]]
+    assert len(ids) == 2 and _op(client, i, op="restore", ids=ids).json()["ok"]
+    assert len(archive.items("ga.contracts", i)) == 2 and os.path.isdir(os.path.join(_base(i), "증빙"))
+    # 다른 건의 지운 파일은 되살릴 수 없음
+    j = cid("남의 삭제함")
+    assert _up(client, j, "남의 것.pdf")["ok"]
+    jid = _items(j)["남의 것.pdf"]["id"]
+    assert _op(client, j, op="trash", ids=[jid]).json()["ok"]
+    assert not _op(client, i, op="restore", ids=[jid]).json()["ok"]
+    assert _op(client, j, op="restore", ids=[jid]).json()["ok"]
+
+
+def test_new_doc(client, cid):
+    import zipfile
+    i = cid("새 문서 시험")
+    for kind in ("hwpx", "docx", "xlsx", "pptx"):
+        r = _op(client, i, op="new_doc", dir="", kind=kind, name="회의록").json()
+        assert r["ok"], r
+    names = _items(i)
+    assert {"회의록.hwpx", "회의록.docx", "회의록.xlsx", "회의록.pptx"} <= set(names)
+    for n in ("회의록.docx", "회의록.xlsx", "회의록.pptx", "회의록.hwpx"):
+        z = zipfile.ZipFile(io.BytesIO(archive.read(names[n])))
+        assert z.testzip() is None
+        assert not any(re.search("Users|AppData", z.read(m).decode("utf-8", "ignore")) for m in z.namelist())      # 만든 PC 경로가 들어 있지 않음
+    assert _op(client, i, op="new_doc", dir="", kind="docx", name="회의록").json()["ok"] and "회의록 (2).docx" in _items(i)
+    assert not _op(client, i, op="new_doc", dir="", kind="exe", name="x").json()["ok"]
+    assert not _op(client, i, op="new_doc", dir="../..", kind="docx", name="x").json()["ok"]
+    assert not _op(client, i, op="new_doc", dir="", kind="docx", name="a/b").json()["ok"]
+
+
+def _zip(entries, utf8=True):
+    import zipfile
+    b = io.BytesIO()
+    class Cp949(zipfile.ZipInfo):                            # 윈도우 압축 프로그램처럼 이름을 cp949 로 (UTF-8 표시 없이)
+        __slots__ = ()
+
+        def _encodeFilenameFlags(self):
+            return self.filename.encode("cp949"), self.flag_bits & ~0x800
+    with zipfile.ZipFile(b, "w") as z:
+        for n, raw in entries:
+            zi = zipfile.ZipInfo(n) if utf8 else Cp949(n)
+            z.writestr(zi, raw)
+    return b.getvalue()
+
+
+def _put_zip(i, name, raw):
+    _write(os.path.join(_base(i), name), raw)
+    ok, errs = archive.adopt("ga.contracts", i, [name], "")
+    assert ok == 1, errs
+    return _items(i)[name]["id"]
+
+
+def test_unzip(client, cid):
+    i = cid("압축 풀기 시험")
+    zid = _put_zip(i, "자료.zip", _zip([("계약서.pdf", PDF), ("사진/현장.jpg", _jpg((40, 30))), ("../../밖.pdf", PDF),
+                                        ("__MACOSX/._x", b"x"), ("실행.exe", b"MZ"), ("안의.zip", b"PK\x03\x04")]))
+    r = _op(client, i, op="unzip", ids=[zid]).json()
+    assert r["ok"] and "넣지 않은" in r["msg"], r
+    rows = {(x["subdir"] or "", x["orig_name"]) for x in archive.items("ga.contracts", i)}
+    assert ("자료", "계약서.pdf") in rows and ("자료/사진", "현장.jpg") in rows and ("자료", "밖.pdf") in rows       # ../ 는 떼고 폴더 안에만
+    assert not any(n in ("실행.exe", "안의.zip", "._x") for _, n in rows)
+    assert all(os.path.realpath(os.path.join(archive.root(), x["rel_path"])).startswith(os.path.realpath(_base(i))) for x in archive.items("ga.contracts", i))
+    # 두 번 풀면 '자료 (2)' 폴더
+    assert _op(client, i, op="unzip", ids=[zid]).json()["ok"] and "자료 (2)" in {x["subdir"] for x in archive.items("ga.contracts", i)}
+    # 윈도우에서 만든 한글 이름(cp949)도 읽음
+    zid2 = _put_zip(i, "윈도우.zip", _zip([("한글이름.pdf", PDF)], utf8=False))
+    assert _op(client, i, op="unzip", ids=[zid2]).json()["ok"] and ("윈도우", "한글이름.pdf") in {(x["subdir"], x["orig_name"]) for x in archive.items("ga.contracts", i)}
+    # zip 이 아닌 파일·깨진 파일은 거절
+    assert _up(client, i, "보통.pdf")["ok"]
+    assert not _op(client, i, op="unzip", ids=[_items(i)["보통.pdf"]["id"]]).json()["ok"]
+    bad = _put_zip(i, "깨짐.zip", b"PK\x03\x04garbage")
+    assert not _op(client, i, op="unzip", ids=[bad]).json()["ok"]
+
+
+def test_new_menus_have_explorer(client):
+    """신고·납부 일정·경조사·연봉·평가 서류함: 화면이 열리고 올리기가 됨."""
+    from app.modules.hr import repo as hr
+    with TestClient(app) as a:
+        if not auth.query_one("SELECT 1 FROM users WHERE username='ex_adm2'"):
+            auth.create_user("ex_adm2", "ex_adm2", "admin", "Strong-Pass-123!", must_change=False)
+        _login(a, "ex_adm2")
+        eid = hr.create_employee({"emp_no": "T9902", "name": "메뉴시험", "hire_date": "2026-01-01", "employment_type": "정규직", "company": "1"})
+        tid = execute("INSERT INTO compliance_tasks(title, cycle, month, day) VALUES('부가세 신고 시험','매년',1,25)")
+        evid = execute("INSERT INTO ga_events(employee_id, category, relation, event_date) VALUES(?,?,?,?)", (eid, "결혼", "본인", "2026-05-01"))
+        try:
+            for menu, rid in (("mgmt.compliance", tid), ("ga.events", evid), ("hr.salary", eid)):
+                assert a.get(f"/files/{menu}/{rid}").status_code == 200, menu
+                r = a.post(f"/files/{menu}/{rid}/upload", data={"dir": ""}, files={"files": ("증빙.pdf", PDF, "application/pdf")}, headers={"x-fx": "1"}).json()
+                assert r["ok"], (menu, r)
+                assert archive.items(menu, rid)[0]["rel_path"].replace("\\", "/").split("/")[2] == archive.MENUS[menu][1]
+            for page in ("/mgmt/compliance?tab=tasks", "/ga/events", "/hr/salaries?tab=people", f"/hr/salaries/person/{eid}", "/hr/specials", "/hr/appointments", "/hr/technicians"):
+                assert a.get(page).status_code == 200, page
+            assert f"/files/hr.salary/{eid}" in a.get(f"/hr/salaries/person/{eid}").text
+            # 보기 전용은 못 엶
+            _login(client, "ex_view")
+            assert client.get(f"/files/hr.salary/{eid}").status_code in (403, 404)
+        finally:
+            _login(client, "ex_ga")
+            for menu, rid in (("mgmt.compliance", tid), ("ga.events", evid), ("hr.salary", eid)):
+                execute("DELETE FROM attachments WHERE menu=? AND ref_id=?", (menu, rid))
+            execute("DELETE FROM ga_events WHERE id=?", (evid,))
+            execute("DELETE FROM compliance_tasks WHERE id=?", (tid,))
+            execute("DELETE FROM employees WHERE id=?", (eid,))

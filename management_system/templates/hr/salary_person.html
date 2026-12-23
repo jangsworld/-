@@ -14,6 +14,7 @@
   <div class="ms-auto d-flex gap-1 no-print">
     {% if prev_id %}<a class="btn btn-sm btn-outline-secondary" href="/hr/salaries/person/{{ prev_id }}" title="이전 직원"><i class="bi bi-chevron-left"></i> 이전</a>{% endif %}
     {% if next_id %}<a class="btn btn-sm btn-outline-secondary" href="/hr/salaries/person/{{ next_id }}" title="다음 직원">다음 <i class="bi bi-chevron-right"></i></a>{% endif %}
+    <a class="btn btn-sm btn-outline-secondary" href="/files/hr.salary/{{ e.id }}" title="연봉계약서·평가 결과표"><i class="bi bi-paperclip"></i> 연봉·평가 서류{% set _n = att_counts('hr.salary').get(e.id) %}{% if _n %} <span class="badge text-bg-secondary">{{ _n }}</span>{% endif %}</a>
     <a class="btn btn-sm btn-outline-secondary" href="/hr/employees/{{ e.id }}?tab=salary">인사기록카드</a>
     <button type="button" class="btn btn-sm btn-outline-primary" data-print><i class="bi bi-printer"></i> 인쇄·PDF</button>
   </div>

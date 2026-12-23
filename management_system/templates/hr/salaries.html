@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "mgmt/_m.html" as m %}
+{% from "ga/_macros.html" import att %}{% set _ac_sal = att_counts('hr.salary') %}
 {% block title %}인건비·연봉{% endblock %}
 {% block page_title %}<i class="bi bi-graph-up-arrow me-2"></i>인건비·연봉{% endblock %}
 {% block content %}
@@ -78,7 +79,7 @@
     <tbody>
     {% for r in ov.rows %}{% set e = r.employee %}{% set L = r.labor %}
       <tr style="cursor:pointer" data-emp="{{ e.id }}" data-name="{{ e.name }}" data-cur="{{ r.cur.annual_salary if r.cur else '' }}" data-prev="{{ r.prev.annual_salary if r.prev else '' }}" data-reason="{{ r.cur.reason if r.cur else '정기인상' }}" data-note="{{ r.cur.note if r.cur and r.cur.note else '' }}">
-        <td class="text-muted">{{ e.emp_no }}</td><td class="fw-semibold"><a href="/hr/salaries/person/{{ e.id }}" title="입사 때부터의 연봉 현황 보기">{{ e.name }}</a>{% if e.resign_date %} <span class="small text-muted">(퇴사)</span>{% endif %}</td>
+        <td class="text-muted">{{ e.emp_no }}</td><td class="fw-semibold"><a href="/hr/salaries/person/{{ e.id }}" title="입사 때부터의 연봉 현황 보기">{{ e.name }}</a> {{ att('hr.salary', e.id, _ac_sal, href='/files/hr.salary/' ~ e.id) }}{% if e.resign_date %} <span class="small text-muted">(퇴사)</span>{% endif %}</td>
         <td>{{ e.department or '' }}</td><td>{{ e.rank or '' }}</td><td class="small">{{ e.employment_type }}</td>
         <td class="num text-muted {{ 'sal' if r.prev }}" data-v="{{ r.prev.annual_salary if r.prev else '' }}">{{ r.prev.annual_salary|won if r.prev else '-' }}{% if r.prev %}<div class="small">{{ r.prev.year }}</div>{% endif %}</td>
         <td class="num fw-semibold {{ 'sal' if r.cur }}" data-v="{{ r.cur.annual_salary if r.cur else '' }}">{{ r.cur.annual_salary|won if r.cur else '' }}{% if not r.cur and not e.resign_date %}<span class="badge text-bg-warning">미책정</span>{% endif %}</td>

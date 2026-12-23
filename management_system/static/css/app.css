@@ -475,3 +475,8 @@ summary.card-header{cursor:pointer}
 #apPeople table .ap-job{min-width:138px}
 .doc-chip { display: inline-flex; align-items: center; gap: .3rem; padding: .2rem .55rem; border-radius: 999px; border: 1px solid #dfe5ec; background: #fff; }
 .doc-chip.no { border-color: #f3c5c5; background: #fff6f6; }
+/* 탐색기 삭제함 창 */
+.fx-trash { max-height: 52vh; overflow: auto; border: 1px solid var(--bs-border-color); border-radius: 6px; padding: 2px 8px; }
+.fx-trash .fx-opt { display: flex; align-items: flex-start; min-width: 0; }
+.fx-trash .fx-opt > span { min-width: 0; }
+@media (max-width: 1100px) { .fx-tbl { display: none; } }

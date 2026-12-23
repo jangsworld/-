@@ -1,11 +1,13 @@
 {% extends "base.html" %}
 {% import "mgmt/_m.html" as m %}
+{% from "ga/_macros.html" import att %}
 {% block title %}신고·납부 일정{% endblock %}
 {% block page_title %}<i class="bi bi-calendar2-check me-2"></i>신고·납부 일정 <span class="text-muted small">신고·납부·점검, 회사 관리 만기, 계약 만료 · 교육은 [교육 이수] 메뉴에서 봅니다</span>{% endblock %}
 {% block content %}
 {% set SB = {'의무': 'text-bg-primary', '교육': 'text-bg-info', '회사관리': 'text-bg-secondary', '계약': 'text-bg-dark'} %}
 {% set STB = {'overdue': ('text-bg-danger', '지남'), 'soon': ('text-bg-warning', '2주 안'), 'upcoming': ('text-bg-light border', '예정'), 'done': ('text-bg-success', '완료'), 'before': ('text-bg-light border text-muted', '기록 전')} %}
-{% set srcq = src|join(',') %}
+{% set srcq = src|join(',') %}{% set _ac_cp = att_counts('mgmt.compliance') %}{% set pending = pending_for(request, ['mgmt.compliance']) %}{% set pending_next = '/mgmt/compliance?tab=tasks' %}{% set pend_map = pending_map(pending) %}
+{% include "_pending_card.html" %}
 <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
   {{ m.year_tabs(range(year - 1, year + 2)|list, year, '&show=' ~ show ~ '&src=' ~ srcq) }}
   <div class="btn-group btn-group-sm ms-2">{% for k, n in [('todo', '할 일만'), ('all', '전체')] %}<a class="btn {{ 'btn-secondary' if show == k else 'btn-outline-secondary' }}" href="?year={{ year }}&show={{ k }}&src={{ srcq }}">{{ n }}</a>{% endfor %}</div>
@@ -47,7 +49,7 @@
   {% for t in tasks %}<tr class="{{ 'text-muted' if not t.is_active }}"><td>{{ t.title }}</td><td>{{ t.category }}</td><td>{{ t.cycle }}</td>
     <td class="small">{% if t.cycle == '한 번' %}{{ t.due_date }}{% elif t.cycle == '매년' %}{{ t.month }}월 {{ t.day or '말' }}일{% elif t.cycle == '매월' %}매월 {{ t.day or '말' }}일{% else %}기간 마지막 달 {{ t.day or '말' }}일{% endif %}</td>
     <td class="small">{{ t.basis or '' }}</td><td class="small">{{ t.owner or '' }}</td><td class="small">{{ t.note or '' }}</td><td>{{ '사용' if t.is_active else '끔' }}</td>
-    <td class="text-nowrap"><button class="btn btn-sm btn-link p-0 me-2" data-bs-toggle="modal" data-bs-target="#taskModal" data-fill='{{ t|tojson }}'>수정</button>
+    <td class="text-nowrap">{{ att('mgmt.compliance', t.id, _ac_cp, pm=pend_map) }}<button class="btn btn-sm btn-link p-0 me-2" data-bs-toggle="modal" data-bs-target="#taskModal" data-fill='{{ t|tojson }}'>수정</button>
       <form method="post" action="/mgmt/compliance/tasks/{{ t.id }}/delete" class="d-inline" data-confirm="이 일정과 처리 기록을 휴지통으로 옮길까요?"><button class="btn btn-sm btn-link text-danger p-0"><i class="bi bi-x-lg"></i></button></form></td></tr>{% endfor %}
   </tbody></table></div></div>
 

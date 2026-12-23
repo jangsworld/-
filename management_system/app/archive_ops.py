@@ -236,20 +236,27 @@ def trash_dir(menu: str, ref_id: int, path) -> str:
             raise ArchiveError("폴더를 찾을 수 없습니다 (새로 고침을 눌러 주세요)")
         rows = _under(f"{rel}/{sub}")
         _only_mine(menu, ref_id, rows)
-        _rename(src, archive.trash_path(f"{rel}/{sub}"))
+        dst = archive.trash_path(f"{rel}/{sub}")
+        _rename(src, dst)
+        moved = os.path.relpath(dst, root()).replace("\\", "/")
         with batch():
             for a in rows:
-                execute("UPDATE attachments SET deleted_at=datetime('now','localtime'), deleted_by=? WHERE id=?", (current_actor.get()[1], a["id"]))
+                execute("UPDATE attachments SET deleted_at=datetime('now','localtime'), deleted_by=?, trashed_to=?, trash_why=? WHERE id=?",
+                        (current_actor.get()[1], moved + a["rel_path"][len(f"{rel}/{sub}"):], "폴더째", a["id"]))
         _log(menu, "폴더 지움(삭제함으로 옮김)", t, f"{sub} · 서류 {len(rows)}개")
     return f"'{sub.rsplit('/', 1)[-1]}' 폴더를 '_삭제함'으로 옮겼습니다 (서류 {len(rows)}개 함께)"
 
 
-def trash_files(menu: str, ref_id: int, att_ids) -> str:
+def trash_files(menu: str, ref_id: int, att_ids, why: str = "") -> str:
     n = 0
+    why = "바꿔 넣기" if why == "replaced" else ""
     with FS_LOCK:
         for aid in list(att_ids)[:200]:
             _att(menu, ref_id, aid)
-            n += 1 if archive.delete(int(aid)) else 0
+            n += 1 if archive.delete(int(aid), why) else 0
+    if why:
+        archive.pending_clear(menu)
+        return f"이전 판 {n}개를 '_삭제함'으로 옮겼습니다 (탐색기의 [삭제함]에서 되살릴 수 있습니다)"
     archive.pending_clear(menu)
     return f"{n}개를 지웠습니다 (파일은 보관함의 '_삭제함' 폴더로 옮겼습니다)"
 
@@ -421,6 +428,178 @@ def zip_items(menu: str, ref_id: int, att_ids, dirs):
 
 def _safe_top(t: dict) -> str:
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(t.get("title") or "서류"))[:60]
+
+
+# ── 삭제함 보기·되살리기 (이전 판 포함) ───────────────────────────────────
+TRASH_DAYS = 60                               # 탐색기의 [삭제함]에 보이는 기간 (파일은 그 뒤에도 '_삭제함'에 그대로 남음)
+
+
+def _trash_file(a: dict) -> str | None:
+    """지운 파일이 지금 있는 자리 (_삭제함 안일 때만)."""
+    tt = a.get("trashed_to") or ""
+    if not tt:
+        return None
+    p = os.path.normpath(os.path.join(root(), *tt.split("/")))
+    if not _inside(os.path.join(root(), TRASH), p) or not os.path.isfile(p):
+        return None
+    return p
+
+
+def trashed(menu: str, ref_id: int) -> list[dict]:
+    """이 건에서 지운 서류 (최근 TRASH_DAYS 일, 되살릴 수 있는 것만)."""
+    rows = query("SELECT id, orig_name, subdir, size, deleted_at, deleted_by, trash_why, trashed_to FROM attachments "
+                 "WHERE menu=? AND ref_id=? AND deleted_at IS NOT NULL AND trashed_to IS NOT NULL "
+                 "AND deleted_at >= datetime('now','localtime', ?) ORDER BY deleted_at DESC LIMIT 300",
+                 (menu, int(ref_id), f"-{TRASH_DAYS} days"))
+    return [{k: r[k] for k in ("id", "orig_name", "subdir", "size", "deleted_at", "deleted_by", "trash_why")} for r in rows if _trash_file(r)]
+
+
+def restore(menu: str, ref_id: int, att_ids) -> str:
+    """삭제함의 파일을 원래 폴더로 되돌림. 그 폴더가 없어졌으면 맨 위 폴더로, 같은 이름이 있으면 '(되살림)'을 붙임."""
+    ok, errs = 0, []
+    with FS_LOCK:
+        t, rel, full = _base(menu, ref_id)
+        for aid in list(att_ids)[:200]:
+            a = query_one("SELECT * FROM attachments WHERE id=? AND menu=? AND ref_id=? AND deleted_at IS NOT NULL", (int(aid), menu, int(ref_id)))
+            src = a and _trash_file(a)
+            if not src:
+                errs.append("되살릴 파일을 찾을 수 없습니다")
+                continue
+            with open(src, "rb") as f:
+                if hashlib.sha256(f.read()).hexdigest() != a["sha256"]:
+                    errs.append(f"{a['orig_name']}: 삭제함에서 내용이 바뀌어 되살리지 않았습니다")
+                    continue
+            try:
+                sub = clean_dir(menu, a.get("subdir") or "")
+            except ArchiveError:
+                sub = ""
+            if sub and not os.path.isdir(_path(full, sub)):
+                try:
+                    os.makedirs(_path(full, sub), exist_ok=True)
+                except OSError:
+                    sub = ""
+            name = os.path.basename(a["rel_path"].replace("\\", "/"))
+            stem, ext = os.path.splitext(name)
+            dst = os.path.join(_path(full, sub), name)
+            k = 0
+            while os.path.exists(dst):
+                k += 1
+                dst = os.path.join(_path(full, sub), f"{stem} (되살림{'' if k == 1 else ' ' + str(k)}){ext}")
+            _rename(src, dst)
+            rp = os.path.relpath(dst, root()).replace("\\", "/")
+            execute("UPDATE attachments SET rel_path=?, subdir=?, deleted_at=NULL, deleted_by=NULL, trashed_to=NULL, trash_why=NULL WHERE id=?",
+                    (rp, sub or None, a["id"]))
+            ok += 1
+        if ok:
+            _log(menu, "서류 되살림", t, f"{ok}개")
+    if errs and not ok:
+        raise ArchiveError(" / ".join(errs[:3]))
+    return f"{ok}개를 되살렸습니다" + ((" · " + " / ".join(errs[:3])) if errs else "")
+
+
+# ── 새 문서 만들기 (빈 한글·워드·엑셀·파워포인트) ──────────────────────────
+BLANK = {"hwpx": "한글 문서", "docx": "워드 문서", "xlsx": "엑셀 통합 문서", "pptx": "파워포인트 프레젠테이션"}
+
+
+def new_doc(menu: str, ref_id: int, dest, kind, name) -> str:
+    kind = str(kind or "")
+    if kind not in BLANK:
+        raise ArchiveError("만들 수 없는 문서 종류입니다")
+    dest = clean_dir(menu, dest)
+    base = clean_name(re.sub(r"\.(hwpx|docx|xlsx|pptx)$", "", str(name or "").strip(), flags=re.I) or f"새 {BLANK[kind]}", 50)
+    _t, _rel, full = _base(menu, ref_id)
+    if dest and not os.path.isdir(_path(full, dest)):
+        raise ArchiveError("폴더를 찾을 수 없습니다 (새로 고침을 눌러 주세요)")
+    taken = {r["orig_name"].lower() for r in query("SELECT orig_name FROM attachments WHERE menu=? AND ref_id=? AND deleted_at IS NULL AND COALESCE(subdir,'')=?",
+                                                     (menu, int(ref_id), dest))}
+    nm, k = f"{base}.{kind}", 1
+    while nm.lower() in taken:
+        k += 1
+        nm = f"{base} ({k}).{kind}"
+    with open(os.path.join(os.path.dirname(__file__), "blank", f"blank.{kind}"), "rb") as f:
+        raw = f.read()
+    archive.save(menu, ref_id, nm, raw, "새로 만든 빈 문서", dest)
+    return f"'{nm}'을(를) 만들었습니다. 내려받아 쓰신 뒤 같은 이름으로 다시 올리면 [바꿔 넣기]로 바뀝니다"
+
+
+# ── 압축 풀기 (.zip → 같은 자리의 새 폴더) ─────────────────────────────────
+UNZIP_MAX_FILES, UNZIP_MAX_MB = 500, 1024
+_JUNK = re.compile(r"(^|/)(__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini)(/|$)", re.I)
+
+
+def _zip_name(info) -> str:
+    n = info.filename
+    if not info.flag_bits & 0x800:                    # 윈도우에서 만든 압축 파일은 이름이 cp949 (한글)
+        try:
+            n = n.encode("cp437").decode("cp949")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+    return n.replace("\\", "/")
+
+
+def unzip(menu: str, ref_id: int, att_id) -> str:
+    import io as _io
+    import zipfile
+    a = _att(menu, ref_id, att_id)
+    if not a["orig_name"].lower().endswith(".zip"):
+        raise ArchiveError("압축(.zip) 파일만 풀 수 있습니다")
+    t, _rel, full = _base(menu, ref_id)
+    try:
+        z = zipfile.ZipFile(_io.BytesIO(read_fresh(a)))
+    except zipfile.BadZipFile as ex:
+        raise ArchiveError("압축 파일이 손상되었거나 암호가 걸려 있습니다") from ex
+    infos = [i for i in z.infolist() if not i.is_dir() and not _JUNK.search(_zip_name(i))]
+    if not infos:
+        raise ArchiveError("압축 파일 안에 파일이 없습니다")
+    if len(infos) > UNZIP_MAX_FILES or sum(i.file_size for i in infos) > UNZIP_MAX_MB * 1024 * 1024:
+        raise ArchiveError(f"파일 {UNZIP_MAX_FILES}개·{UNZIP_MAX_MB // 1024}GB가 넘는 압축 파일은 풀 수 없습니다. PC에서 풀어 나눠 올려 주세요")
+    if any(i.flag_bits & 0x1 for i in infos):
+        raise ArchiveError("암호가 걸린 압축 파일은 풀 수 없습니다")
+    here = a.get("subdir") or ""
+    stem = re.sub(r"\.zip$", "", a["orig_name"], flags=re.I)
+    try:
+        stem = clean_name(re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .~@") or "압축 푼 파일", 60)
+    except ArchiveError:
+        stem = "압축 푼 파일"
+    taken_dirs = set(archive.subdirs(menu, ref_id))
+    top, k = stem, 1
+    while clean_dir(menu, (here + "/" if here else "") + top) in taken_dirs:
+        k += 1
+        top = f"{stem} ({k})"
+    top_dir = clean_dir(menu, (here + "/" if here else "") + top)
+    if len(top_dir.split("/")) > MAX_DEPTH:
+        raise ArchiveError(f"폴더는 {MAX_DEPTH}단계까지만 둘 수 있어 여기서는 풀 수 없습니다. 위 폴더로 옮긴 뒤 풀어 주세요")
+    os.makedirs(_path(full, top_dir), exist_ok=True)
+    ok, skipped = 0, []
+    names: dict[str, set[str]] = {}
+    for i in infos:
+        parts = [re.sub(r'[<>:"\\|?*\x00-\x1f]', "_", p).strip(" .") for p in _zip_name(i).split("/")]
+        parts = [p for p in parts if p and p not in ("..", ".")]
+        if not parts:
+            continue
+        fname, inner = parts[-1], parts[:-1]
+        room = MAX_DEPTH - len(top_dir.split("/"))
+        inner = [p[:150] for p in inner][:max(room, 0)]           # 너무 깊으면 남는 단계는 마지막 폴더에 모음
+        sub = clean_dir(menu, "/".join([top_dir] + inner))
+        if fname.lower().endswith(".zip"):
+            skipped.append(f"{fname} (압축 안의 압축)")
+            continue
+        try:
+            raw = z.read(i)
+            if len(raw) > MAX_MB * 1024 * 1024:
+                raise ArchiveError(f"{MAX_MB}MB가 넘습니다")
+            os.makedirs(_path(full, sub), exist_ok=True)
+            taken = names.setdefault(sub, set())
+            nm = _copy_name(fname[:80], taken)
+            archive.save(menu, ref_id, nm, raw, f"{a['orig_name']}에서 풂", sub)
+            taken.add(nm.lower())
+            ok += 1
+        except (ArchiveError, zipfile.BadZipFile, RuntimeError, OSError) as ex:
+            skipped.append(f"{fname} ({ex})" if str(ex) else fname)
+    _log(menu, "압축 풂", t, f"{a['orig_name']} → {top_dir} · {ok}개" + (f" · 못 넣음 {len(skipped)}" if skipped else ""))
+    if not ok:
+        raise ArchiveError("넣을 수 있는 파일이 없습니다 — " + " / ".join(skipped[:5]))
+    return f"'{top}' 폴더에 {ok}개를 풀었습니다" + ((f" · 넣지 않은 파일 {len(skipped)}개 — " + " / ".join(skipped[:5])) if skipped else "")
 
 
 # ── NAS 에 직접 넣은 파일을 자동으로 대장에 ─────────────────────────────

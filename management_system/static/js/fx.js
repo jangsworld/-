@@ -157,6 +157,7 @@
       ib('download', '내려받기', s.length > 0, '내려받을 파일·폴더를 먼저 골라 주세요.');
       const db = $('[data-fx-act=download]'); if (s.length) db.title = '파일 하나는 그대로, 여러 개나 폴더는 압축(zip) 파일 하나로 받습니다';
       $('[data-fx-sel]').textContent = s.length ? s.length + '개 고름' : '';
+      ib('trashbox', '삭제함 — 지운 서류·이전 판 되살리기', true, '');
     };
     const pickOnly = (x) => { sel = new Set(x ? [keyOf(x)] : []); anchor = x ? keyOf(x) : null; paint(); };
 
@@ -360,7 +361,7 @@
           });
           if (res.ok) {
             ok++;
-            if (j.replace) { try { await call({ op: 'trash', ids: [j.replace] }); replaced++; } catch (_) { errs.push(j.name + ': 먼저 있던 파일을 지우지 못해 둘 다 남았습니다'); } }
+            if (j.replace) { try { await call({ op: 'trash', ids: [j.replace], why: 'replaced' }); replaced++; } catch (_) { errs.push(j.name + ': 먼저 있던 파일을 지우지 못해 둘 다 남았습니다'); } }
           } else errs.push(res.msg.replace(/^ ?·? ?저장하지 못한 파일 — /, ''));
         } catch (ex) { if (ex.message === 'abort') { stopped = true; break; } errs.push(j.name + ': 올리지 못함 (연결이 끊겼거나 다시 로그인해야 합니다)'); }
         done += j.file.size;
@@ -392,7 +393,39 @@
     const dirsOf = (s) => s.filter((x) => !x.dataset.id).map((x) => x.dataset.path);
     const idsOf = (s) => s.filter((x) => x.dataset.id).map((x) => +x.dataset.id);
     const zipUrl = (s) => url + '/zip?ids=' + idsOf(s).join(',') + (dirsOf(s).length ? '&dirs=' + encodeURIComponent(JSON.stringify(dirsOf(s))) : '');
+    const DOCS = [['hwpx', '한글 문서', 'bi-file-earmark-text'], ['docx', '워드 문서', 'bi-file-earmark-word'], ['xlsx', '엑셀 통합 문서', 'bi-file-earmark-excel'], ['pptx', '파워포인트 프레젠테이션', 'bi-file-earmark-ppt']];
+    const NEWMENU = () => [['새 폴더', 'bi-folder-plus', act.mkdir], '-', ...DOCS.map(([k, t, ic]) => [t, ic, () => act.newDoc(k, t)])];
     const act = {
+      newDoc: async (kind, label) => {
+        if (mode !== 'dir') { toast('찾은 결과에서는 만들 수 없습니다. 폴더로 돌아가 주세요.'); return; }
+        const i = el('input', 'form-control form-control-sm'); i.maxLength = 50; i.value = '새 ' + label;
+        const v = await ask('새 ' + label + ' (.' + kind + ')', i, '만들기', { hint: '빈 문서를 이 폴더에 만듭니다. 두 번 눌러 내려받아 쓰신 뒤, 같은 이름으로 다시 올리고 [바꿔 넣기]를 고르면 됩니다.' });
+        if (v && v.trim()) run({ op: 'new_doc', dir: cur, kind, name: v }, { name: v.trim().replace(/\s+/g, ' ').replace(/\.(hwpx|docx|xlsx|pptx)$/i, '') + '.' + kind, dir: cur });
+      },
+      unzip: (s) => { const x = s[0]; if (x && x.dataset.id) run({ op: 'unzip', ids: [x.dataset.id] }); },
+      trashbox: async (_s, only) => {
+        let j;
+        try { const r = await fetch(url + '/trash', { headers: { 'X-FX': '1' } }); j = r.ok && !r.redirected ? await r.json() : null; } catch (_) { j = null; }
+        if (!j || !j.ok) { toast('삭제함을 열지 못했습니다. 다시 로그인해 주세요'); return; }
+        let items = j.items;
+        if (only) items = items.filter((it) => it.orig_name.toLowerCase() === only.name.toLowerCase() && (it.subdir || '') === (only.dir || ''));
+        const box = el('div');
+        if (!items.length) { box.append(el('div', 'text-muted', only ? '이 파일의 이전 판이 없습니다. (같은 이름으로 [바꿔 넣기]를 하면 먼저 있던 파일이 여기에 남습니다)' : '최근 ' + j.days + '일 동안 지운 서류가 없습니다.')); await dialog(only ? '이전 판 — ' + only.name : '삭제함', [box], '닫기'); return; }
+        box.append(el('div', 'small text-muted mb-2', only ? '[바꿔 넣기]·지우기 전에 있던 판입니다. 되살리면 지금 파일 옆에 "(되살림)"을 붙여 함께 둡니다.' : '최근 ' + j.days + '일 동안 이 건에서 지운 서류입니다. 고른 것을 원래 폴더로 되돌립니다 (같은 이름이 있으면 "(되살림)"을 붙임).'));
+        const all = el('label', 'fx-opt py-1'), ca = el('input', 'form-check-input me-2'); ca.type = 'checkbox'; all.append(ca, el('b', 'small', '모두 고르기'));
+        const list = el('div', 'fx-trash'); box.append(all, list);
+        items.forEach((it) => {
+          const l = el('label', 'fx-opt py-1'), c = el('input', 'form-check-input me-2'); c.type = 'checkbox'; c.value = it.id;
+          const tx = el('span', 'text-truncate');
+          tx.append(el('span', '', it.orig_name), el('br'), el('small', 'text-muted', (it.subdir ? it.subdir.split('/').join(' › ') + ' · ' : '') + it.deleted_at.slice(0, 16) + ' · ' + (it.deleted_by || '') + ' · ' + mb(it.size) + (it.trash_why ? ' · ' + (it.trash_why === '바꿔 넣기' ? '이전 판 (바꿔 넣기)' : it.trash_why + ' 지움') : '')));
+          l.append(c, tx); list.append(l);
+        });
+        ca.addEventListener('change', () => list.querySelectorAll('input').forEach((c) => { c.checked = ca.checked; }));
+        const ids = await dialog(only ? '이전 판 — ' + only.name : '삭제함 (' + items.length + '개)', [box], '되살리기', { wide: true, focus: ca, value: () => [...list.querySelectorAll('input:checked')].map((c) => +c.value) });
+        if (ids === null) return;
+        if (!ids.length) { toast('되살릴 것을 골라 주세요.'); return; }
+        run({ op: 'restore', ids });
+      },
       mkdir: async () => {
         const i = el('input', 'form-control form-control-sm'); i.maxLength = 60; i.value = '새 폴더';
         const v = await ask('새 폴더 이름', i, '만들기');
@@ -427,7 +460,7 @@
       trash: async (s) => {
         const dirs = s.filter((x) => !x.dataset.id), x = s[0];
         const q = s.length === 1 ? (dirs.length ? "'" + x.dataset.name + "' 폴더를 안에 든 것까지 모두 지울까요? (파일 " + x.dataset.count + '개)' : "'" + x.dataset.name + "' 을(를) 지울까요?") : s.length + '개를 지울까요?' + (dirs.length ? ' (폴더 ' + dirs.length + '개는 안에 든 것까지)' : '');
-        const ok = await dialog('지우기', [el('div', '', q), el('div', 'help mt-1', "없애지 않고 보관함의 '_삭제함' 폴더로 옮깁니다. 필요하면 경영관리팀이 되살릴 수 있습니다.")], '삭제함으로', { danger: true });
+        const ok = await dialog('지우기', [el('div', '', q), el('div', 'help mt-1', "없애지 않고 보관함의 '_삭제함' 폴더로 옮깁니다. 도구 줄의 [삭제함]에서 60일 안에 되살릴 수 있습니다.")], '삭제함으로', { danger: true });
         if (!ok) return;
         const ids = idsOf(s), list = [];
         if (ids.length) list.push({ op: 'trash', ids });
@@ -541,7 +574,7 @@
     });
     const toolMenu = (b) => {
       const k = b.dataset.fxMenu;
-      if (k === 'new') menuAt([['새 폴더', 'bi-folder-plus', act.mkdir]], 0, 0, b);
+      if (k === 'new') menuAt(NEWMENU(), 0, 0, b);
       if (k === 'up') menuAt([['파일 올리기', 'bi-file-earmark-arrow-up', () => $('[data-fx-pick]').click()], ['폴더 올리기', 'bi-folder-symlink', () => $('[data-fx-pickdir]').click()]], 0, 0, b);
       if (menu) menu.dataset.for = k;
     };
@@ -579,6 +612,8 @@
           if (x.classList.contains('fx-folder')) items.push(['열기', 'bi-folder2-open', () => show(x.dataset.path)], ['내려받기 (압축)', 'bi-file-earmark-zip', () => act.download(s)]);
           else items.push([x.dataset.view ? '미리보기' : '열기 (내려받기)', 'bi-eye', () => openFile(x)], ['내려받기', 'bi-download', () => act.download(s)]);
           if (x.dataset.changed) items.push(['NAS에서 고친 내용 반영', 'bi-arrow-repeat', () => run({ op: 'accept', ids: [x.dataset.id] })]);
+          if (x.dataset.id && /\.zip$/i.test(x.dataset.name) && mode === 'dir') items.push(['압축 풀기 (같은 자리에 새 폴더로)', 'bi-file-earmark-zip', () => act.unzip(s)]);
+          if (x.dataset.id) items.push(['이전 판 보기·되살리기', 'bi-clock-history', () => act.trashbox(s, { name: x.dataset.name, dir: x.dataset.dir || '' })]);
         } else items.push(['내려받기 (압축 ' + s.length + '개)', 'bi-file-earmark-zip', () => act.download(s)]);
         items.push('-', ['복사', 'bi-files', () => clipTake('copy', s)], ['잘라내기', 'bi-scissors', () => clipTake('cut', s)]);
         if (s.length === 1 && x.classList.contains('fx-folder') && c && mode === 'dir') items.push(['이 폴더에 붙여넣기 (' + n + ')', 'bi-clipboard', () => paste(x.dataset.path)]);
@@ -588,9 +623,9 @@
         items.push(['지우기', 'bi-trash', () => act.trash(s)]);
       } else {
         pickOnly(null);
-        if (mode === 'dir') items.push(['새 폴더', 'bi-folder-plus', act.mkdir], '-', ['서류 올리기', 'bi-cloud-arrow-up', () => $('[data-fx-pick]').click()], ['폴더 올리기', 'bi-folder-symlink', () => $('[data-fx-pickdir]').click()]);
+        if (mode === 'dir') items.push(['새 폴더', 'bi-folder-plus', act.mkdir], ['새 문서', 'bi-file-earmark-plus', () => menuAt(DOCS.map(([k, t, ic]) => [t, ic, () => act.newDoc(k, t)]), e.clientX, e.clientY)], '-', ['서류 올리기', 'bi-cloud-arrow-up', () => $('[data-fx-pick]').click()], ['폴더 올리기', 'bi-folder-symlink', () => $('[data-fx-pickdir]').click()]);
         if (c && mode === 'dir') items.push(['붙여넣기 (' + n + ')', 'bi-clipboard', () => paste(cur)]);
-        items.push(['새로 고침', 'bi-arrow-clockwise', () => refresh('새로 고쳤습니다')]);
+        items.push(['새로 고침', 'bi-arrow-clockwise', () => refresh('새로 고쳤습니다')], ['삭제함 (되살리기)', 'bi-trash3', () => act.trashbox()]);
       }
       menuAt(items, e.clientX, e.clientY);
     });

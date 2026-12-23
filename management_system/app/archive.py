@@ -144,6 +144,36 @@ def _course(ref_id):
                   "back": "/mgmt/training"}
 
 
+def _cur_co() -> str:
+    return company.cur() if company.cur() in company.IDS else "1"
+
+
+def _compliance(ref_id):
+    """신고·납부 일정: 일정마다 폴더 하나 (기간별 폴더는 탐색기에서 만듦). 이름이 같은 일정이 있으면 번호를 붙임."""
+    r = query_one("SELECT id, title FROM compliance_tasks WHERE id=?", (ref_id,))
+    if not r:
+        return None
+    same = query_one("SELECT COUNT(*) n FROM compliance_tasks WHERE title=?", (r["title"],))["n"]
+    name = r["title"] if same <= 1 else f"{r['title']} ({r['id']}번)"
+    return {"company": _cur_co(), "target": name, "title": r["title"], "back": "/mgmt/compliance?tab=tasks"}
+
+
+def _event(ref_id):
+    r = query_one("SELECT v.id, v.category, v.relation, v.event_date, e.emp_no, e.name, e.company FROM ga_events v "
+                  "JOIN employees e ON e.id=v.employee_id WHERE v.id=?", (ref_id,))
+    return r and {"company": r["company"], "target": f"{r['emp_no']}_{r['name']}", "sub": f"{r['event_date']}_{r['category']}_{r['relation']}",
+                  "title": f"{r['name']} {r['category']}({r['relation']}) {r['event_date']}", "back": "/ga/events"}
+
+
+def _emp_menu(back: str, label: str):
+    def f(ref_id):
+        t = _emp(ref_id)
+        if t:
+            t = {**t, "title": f"{t['title']} {label}", "back": back.format(id=ref_id)}
+        return t
+    return f
+
+
 # 메뉴: (모듈 폴더, 메뉴 폴더, 볼 수 있는 권한, 대상 찾기, 설명)
 MENUS = {
     "hr.employees": ("인사관리", "임직원 서류", WRITERS, _emp, "입사서류·자격증·통장사본 등 개인 서류"),
@@ -156,6 +186,9 @@ MENUS = {
     "ga.contracts": ("총무관리", "계약·만기 관리", GA_STAFF, _contract, "계약서 원본·변경 계약서"),
     "ga.docs": ("총무관리", "문서수발·관인", GA_STAFF, _doc, "주고받은 공문 스캔본"),
     "ga.company": ("총무관리", "계약·만기 관리", GA_STAFF, _item, "면허증·인허가증·보험증권·인증서"),
+    "mgmt.compliance": ("경영관리", "신고·납부 일정", GA_STAFF, _compliance, "신고서·납부확인서·영수증 (기간별 폴더를 만들어 넣으세요)"),
+    "ga.events": ("총무관리", "경조사", GA_STAFF, _event, "청첩장·부고·지급 영수증"),
+    "hr.salary": ("인사관리", "연봉·평가", WRITERS, _emp_menu("/hr/salaries/person/{id}", "연봉·평가"), "연봉계약서·평가 결과표·조정 근거"),
 }
 
 
@@ -661,6 +694,10 @@ PENDING = {
     "ga.contracts": ("SELECT id FROM ga_contracts WHERE status='유효' ORDER BY id DESC", "/ga/contracts/%d", False, "/ga/contracts"),
     "ga.docs": ("SELECT id FROM ga_docs ORDER BY id DESC LIMIT 400", "/files/ga.docs/%d", False, "/ga/docs"),
     "ga.company": ("SELECT id FROM ga_company_items WHERE status IN ('유효','갱신중') ORDER BY id DESC", "/ga/contracts/item/%d", False, "/ga/contracts"),
+    "mgmt.compliance": ("SELECT id FROM compliance_tasks WHERE is_active=1 ORDER BY id DESC LIMIT 400", "/files/mgmt.compliance/%d", False, "/mgmt/compliance?tab=tasks"),
+    "ga.events": ("SELECT id FROM ga_events ORDER BY id DESC LIMIT 400", "/files/ga.events/%d", False, "/ga/events"),
+    "hr.salary": ("SELECT id FROM employees WHERE resign_date IS NULL OR resign_date='' OR resign_date>=date('now','localtime') ORDER BY id DESC",
+                  "/files/hr.salary/%d", False, "/hr/salaries?tab=people"),
 }
 PENDING_TTL = 30             # 초 (NAS 폴더를 화면 열 때마다 훑지 않도록 잠깐만 기억)
 _pending_cache: dict[str, tuple[float, list[dict]]] = {}
@@ -845,22 +882,26 @@ def trash_path(rel: str) -> str:
     return dst
 
 
-def delete(att_id: int) -> bool:
-    """대장에서 지우고 파일은 '_삭제함' 으로 옮김. 옮기지 못하면 대장도 그대로 두고 알림."""
+def delete(att_id: int, why: str = "") -> bool:
+    """대장에서 지우고 파일은 '_삭제함' 으로 옮김. 옮기지 못하면 대장도 그대로 두고 알림.
+    옮겨 간 자리(trashed_to)를 남겨 탐색기의 [삭제함]에서 되살릴 수 있게 함. why: '바꿔 넣기' 이면 이전 판."""
     att = get(att_id)
     if not att:
         return False
     src = os.path.normpath(os.path.join(root(), att["rel_path"]))
+    moved = None
     try:
         with FS_LOCK:
             if _inside(root(), src) and os.path.exists(src):
                 dst = trash_path(att["rel_path"])
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 os.replace(src, dst)
+                moved = os.path.relpath(dst, root()).replace("\\", "/")
     except OSError as ex:
         log.exception("삭제함으로 옮기지 못함")
         raise ArchiveError("삭제함으로 옮기지 못했습니다 (다른 사람이 파일을 열어 두었거나 NAS 연결이 끊겼습니다)") from ex
-    execute("UPDATE attachments SET deleted_at=datetime('now','localtime'), deleted_by=? WHERE id=?", (current_actor.get()[1], att_id))
+    execute("UPDATE attachments SET deleted_at=datetime('now','localtime'), deleted_by=?, trashed_to=?, trash_why=? WHERE id=?",
+            (current_actor.get()[1], moved, (why or "")[:20] or None, att_id))
     audit("files", "서류 삭제", att["orig_name"], f"{att['menu']} #{att['ref_id']} (삭제함으로 옮김)")
     return True
 

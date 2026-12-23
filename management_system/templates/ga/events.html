@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "ga/_macros.html" import field, modal, del_btn %}
+{% from "ga/_macros.html" import field, modal, del_btn, att %}{% set _ac_ev = att_counts('ga.events') %}{% set pending = pending_for(request, ['ga.events']) %}{% set pending_next = '/ga/events' %}{% set pend_map = pending_map(pending) %}
 {% block title %}경조사{% endblock %}
 {% block page_title %}<i class="bi bi-flower1 me-2"></i>경조사 관리{% endblock %}
 {% block content %}
@@ -24,7 +24,7 @@
         <td>{% if e.flower %}<i class="bi bi-check-lg text-success"></i>{% endif %}</td>
         <td><span class="badge {{ {'신청':'text-bg-warning','지급완료':'text-bg-success','취소':'text-bg-secondary'}[e.status] }}">{{ e.status }}</span></td>
         <td class="small">{{ e.paid_date or '' }}</td><td class="small text-muted">{{ e.detail or '' }}</td>
-        <td class="text-nowrap"><button class="btn btn-sm btn-link p-0 me-1" data-bs-toggle="modal" data-bs-target="#eventModal" data-fill='{{ e|tojson }}'><i class="bi bi-pencil"></i></button>{{ del_btn('events', e.id, '/ga/events') }}</td></tr>
+        <td class="text-nowrap">{{ att('ga.events', e.id, _ac_ev, pm=pend_map) }}<button class="btn btn-sm btn-link p-0 me-1" data-bs-toggle="modal" data-bs-target="#eventModal" data-fill='{{ e|tojson }}'><i class="bi bi-pencil"></i></button>{{ del_btn('events', e.id, '/ga/events') }}</td></tr>
       {% else %}<tr><td colspan="11" class="text-center text-muted p-4">등록된 경조사가 없습니다</td></tr>{% endfor %}</tbody>
     </table></div></div></div>
   <div class="col-xl-4"><div class="card">

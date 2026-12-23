@@ -245,7 +245,10 @@ async def op(request: Request, menu: str, ref_id: int):
             "move": lambda: archive_ops.move(menu, ref_id, ids, b.get("dir")),
             "rename": lambda: archive_ops.rename_file(menu, ref_id, ids[0] if ids else 0, b.get("name")),
             "rename_dir": lambda: archive_ops.rename_dir(menu, ref_id, b.get("dir"), b.get("name")),
-            "trash": lambda: archive_ops.trash_files(menu, ref_id, ids),
+            "trash": lambda: archive_ops.trash_files(menu, ref_id, ids, str(b.get("why") or "")),
+            "restore": lambda: archive_ops.restore(menu, ref_id, ids),
+            "new_doc": lambda: archive_ops.new_doc(menu, ref_id, b.get("dir"), b.get("kind"), b.get("name")),
+            "unzip": lambda: archive_ops.unzip(menu, ref_id, ids[0] if ids else 0),
             "accept": lambda: archive_ops.accept_edit(menu, ref_id, ids[0] if ids else 0),
             "trash_dir": lambda: archive_ops.trash_dir(menu, ref_id, b.get("dir")),
             "move_dir": lambda: archive_ops.move_dir(menu, ref_id, b.get("path"), b.get("dir")),
@@ -272,6 +275,14 @@ def _copy(request: Request, menu: str, ref_id: int, b: dict, ids: list[int]) -> 
     # 메뉴가 달라도 붙여 넣을 수 있음 (경영관리부 모두가 인사·총무·회계·재무를 함께 함, 12/23 이사님)
     dirs = [str(x) for x in (b.get("dirs") or [])][:200]
     return archive_ops.copy(menu, ref_id, src_menu, src_ref, ids, dirs, b.get("dir"))
+
+
+@router.get("/{menu}/{ref_id}/trash")
+def trash_list(request: Request, menu: str, ref_id: int):
+    """이 건에서 지운 서류 (탐색기의 [삭제함] 창)."""
+    _guard(request, menu, ref_id)
+    return JSONResponse({"ok": True, "days": archive_ops.TRASH_DAYS, "items": archive_ops.trashed(menu, ref_id)},
+                        headers={"Cache-Control": "no-store"})
 
 
 @router.get("/{menu}/{ref_id}/zip")
