@@ -19,6 +19,20 @@ TOML="${BMS_TOML:-/etc/bms/bms.toml}"
 UNITS="${UNIT_DIR:-/etc/systemd/system}"
 SOCK=/run/bms-eval-door.sock
 CONF=/etc/cloudflared-bms
+# cloudflared 를 가두는 규칙. 유닛 파일과 install 의 자체 시험이 똑같은 목록을 씀
+#  - /run 을 빈 칸으로 덮고 평가지 통로 하나만 보이게 함 (SSH·Tailscale·dbus 같은 다른 소켓에 닿지 못함)
+#  - /etc/resolv.conf 가 /run 안을 가리키는 서버도 있어 두 곳 모두에 전용 DNS 파일을 붙임
+#  - 서버 자신·사내망·Tailscale 주소로는 연결 자체가 안 됨
+SANDBOX=(
+  NoNewPrivileges=yes ProtectSystem=strict ProtectHome=yes PrivateTmp=yes PrivateDevices=yes
+  ProtectKernelTunables=yes ProtectKernelModules=yes ProtectControlGroups=yes RestrictSUIDSGID=yes LockPersonality=yes
+  CapabilityBoundingSet= AmbientCapabilities=
+  "InaccessiblePaths=-/srv -/mnt -/etc/bms -/etc/cpo"
+  TemporaryFileSystem=/run:ro
+  "BindPaths=$SOCK"
+  "BindReadOnlyPaths=$CONF/resolv.conf:/etc/resolv.conf $CONF/resolv.conf:/run/systemd/resolve/stub-resolv.conf"
+  "IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7"
+)
 say() { printf '%s\n' "$*"; }
 die() { printf '중단: %s\n' "$*" >&2; exit 1; }
 root() { [ "$(id -u)" = 0 ] || die "sudo 로 실행해 주세요"; }
@@ -68,6 +82,7 @@ Description=Cloudflare 터널 (BMS 평가지 전용, 나가는 연결만)
 After=network-online.target bms-eval-door.socket
 Wants=network-online.target
 Requires=bms-eval-door.socket
+PartOf=bms-eval-door.socket
 ConditionPathExists=$CONF/token
 [Service]
 User=cloudflared-bms
@@ -75,26 +90,40 @@ Group=cloudflared-bms
 ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file $CONF/token
 Restart=always
 RestartSec=5
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateDevices=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictSUIDSGID=yes
-LockPersonality=yes
-CapabilityBoundingSet=
-AmbientCapabilities=
 MemoryMax=256M
-InaccessiblePaths=-/srv -/mnt -/etc/bms -/etc/cpo
-BindReadOnlyPaths=$CONF/resolv.conf:/etc/resolv.conf
-IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+$(printf '%s\n' "${SANDBOX[@]}")
 [Install]
 WantedBy=multi-user.target
 EOF
 }
+
+# cloudflared 와 똑같이 가둔 상태에서 실제로 무엇에 닿는지 시험 (root). 하나라도 어긋나면 실패
+probe() {
+  local a=() s
+  for s in "${SANDBOX[@]}"; do a+=(-p "$s"); done
+  systemd-run --quiet --wait --pipe --collect -p User=cloudflared-bms -p Group=cloudflared-bms "${a[@]}" \
+    --setenv=H="$HOST" --setenv=S="$SOCK" /bin/bash -c "$PROBE"
+}
+PROBE='
+bad=0; no() { echo "  실패: $*"; bad=1; }
+[ -S "$S" ] || no "평가지 통로가 안 보임"
+for f in /run/tailscale /run/ssh-unix-local /run/dbus/system_bus_socket /run/snapd.socket /run/systemd/private /etc/bms /etc/cpo /srv/apps /mnt; do
+  ls "$f" >/dev/null 2>&1 && no "$f 가 보임"
+done
+gw=$(ip route show default 2>/dev/null | { read -r _ _ g _; echo "$g"; })
+for ip in 127.0.0.1 $(hostname -I) $gw; do
+  for port in 22 80 443 445 3101 3102 3103 5000 8443; do
+    timeout 2 bash -c "</dev/tcp/$ip/$port" 2>/dev/null && no "$ip:$port 에 닿음"
+  done
+done
+getent hosts region1.v2.argotunnel.com >/dev/null || no "DNS 가 안 됨"
+timeout 6 bash -c "</dev/tcp/region1.v2.argotunnel.com/7844" 2>/dev/null || no "Cloudflare 로 나가는 길이 안 됨"
+c=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 --unix-socket "$S" -H "CF-Connecting-IP: 203.0.113.9" "http://$H/login")
+[ "$c" = 404 ] || no "통로로 /login → $c (404 여야 함)"
+c=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 --unix-socket "$S" -H "CF-Connecting-IP: 203.0.113.9" "http://$H/hr/employees")
+[ "$c" = 404 ] || no "통로로 /hr/employees → $c (404 여야 함)"
+exit $bad
+'
 
 case "${1:-}" in
 check)
@@ -134,8 +163,9 @@ install)
   write_units
   systemctl daemon-reload
   systemctl enable --now bms-eval-door.socket
-  c=$(code --unix-socket "$SOCK" -H 'CF-Connecting-IP: 203.0.113.9' "http://$HOST/login")
-  [ "$c" = 404 ] || die "통로 확인 실패: /login → $c (404 여야 함)"
+  say "가둔 상태 시험 (cloudflared 와 같은 규칙):"
+  if ! probe; then systemctl disable --now bms-eval-door.socket bms-eval-door.service 2>/dev/null || true; die "가둔 상태 시험 실패. 통로를 다시 닫았습니다"; fi
+  say "  모두 막힘·평가지 통로만 열림·Cloudflare 로 나가는 길 됨"
   say "준비 끝. 밖으로는 아직 열리지 않았습니다. 다음: sudo bash $0 start"
   ;;
 start)
@@ -149,6 +179,7 @@ start)
     ( umask 077; printf '%s' "$t" > "$CONF/token" ); unset t
     chown cloudflared-bms:cloudflared-bms "$CONF/token"; chmod 400 "$CONF/token"
   fi
+  probe || die "가둔 상태 시험 실패. 연결하지 않습니다"
   systemctl enable --now cloudflared-bms.service
   sleep 6
   systemctl is-active --quiet cloudflared-bms.service || die "터널이 켜지지 않았습니다: journalctl -u cloudflared-bms -n 30"
