@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}인사평가{% endblock %}
+{% block page_title %}<i class="bi bi-clipboard-check me-2"></i>인사평가{% endblock %}
+{% macro act(action, label, cls='btn-outline-secondary', ask='') %}<form method="post" action="/mgmt/appraisal/{{ year }}/do/{{ action }}" class="d-inline"{% if ask %} data-ask="{{ ask }}"{% endif %}><button class="btn btn-sm {{ cls }}">{{ label }}</button></form>{% endmacro %}
+{% block content %}
+<div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+  <ul class="nav nav-pills">{% for x in cycles %}<li class="nav-item"><a class="nav-link py-1 {{ 'active' if x.year == year }}" href="?year={{ x.year }}">{{ x.year }}년 <span class="badge text-bg-light border">{{ x.status }}</span></a></li>{% endfor %}</ul>
+  <form method="post" action="/mgmt/appraisal/create" class="d-flex gap-1 ms-auto">
+    <select class="form-select form-select-sm" name="year" aria-label="평가 연도">{% for y in range(today().year - 1, today().year + 2)|reverse %}<option value="{{ y }}" {{ 'selected' if y == today().year }}>{{ y }}년</option>{% endfor %}</select>
+    <button class="btn btn-sm btn-outline-primary text-nowrap"><i class="bi bi-plus-lg"></i> 만들기</button></form>
+</div>
+{% if not c %}
+<div class="card"><div class="card-body">
+  <h6>{{ year }}년 인사평가가 아직 없습니다</h6>
+  <ol class="small mb-3">
+    <li><b>만들기</b> — 임직원 현황에서 대상자를 불러옵니다.</li>
+    <li><b>평가자·직무 확인</b> — 1~3차 평가자와 직무를 확인합니다.</li>
+    <li><b>평가지 발송</b> — 직원에게 메일로 링크가 가고, 제출하면 다음 평가자에게 넘어갑니다.</li>
+    <li><b>확정·공개</b> — 결과를 확정해 본인에게 알리고 등급을 연봉조정에 넣습니다.</li>
+  </ol>
+  <form method="post" action="/mgmt/appraisal/create"><input type="hidden" name="year" value="{{ year }}"><button class="btn btn-primary">{{ year }}년 인사평가 만들기</button></form>
+</div></div>
+{% else %}
+<div class="card mb-3"><div class="card-body d-flex flex-wrap align-items-center gap-3">
+  <div class="d-flex flex-wrap gap-1 align-items-center">{% for s in STATUSES %}<span class="badge {{ 'text-bg-primary' if s == c.status else ('text-bg-success' if STATUSES.index(s) < STATUSES.index(c.status) else 'text-bg-light border') }} px-3 py-2">{{ loop.index }}. {{ s }}</span>{% if not loop.last %}<i class="bi bi-chevron-right text-muted"></i>{% endif %}{% endfor %}</div>
+  {% if c.status != '준비' %}<div class="small">{% for k, n in counts.items() if n %}{{ STEP[k] }} <b>{{ n }}</b>명{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
+  <div class="ms-auto d-flex flex-wrap gap-1">
+    {% if c.status == '준비' %}{{ act('pull', '임직원 다시 불러오기') }}{{ act('send', '평가지 발송', 'btn-primary', '대상 ' ~ total ~ '명에게 평가지 링크를 메일로 보냅니다. 링크 주소는 ' ~ link_base ~ ' 입니다. 보낸 뒤에는 배점과 등급 기준을 바꿀 수 없습니다. 보낼까요?') }}
+    {% elif c.status == '진행' %}{% if counts.done < total %}{{ act('remind', '안 쓴 사람에게 다시 안내', ask='지금 차례인데 제출하지 않은 사람 모두에게 메일을 보냅니다. 보낼까요?') }}{% endif %}
+      {% if total and counts.done == total %}{% if perms.admin %}{{ act('publish', '확정하고 공개', 'btn-primary', total ~ '명의 결과를 확정하고 본인에게 결과 안내 메일을 보냅니다. 확정한 뒤에는 되돌릴 수 없습니다. 진행할까요?') }}{% else %}<span class="small text-muted">시스템관리자가 확정할 차례입니다</span>{% endif %}{% endif %}
+    {% else %}{{ act('push', '연봉조정에 등급 넣기', 'btn-outline-secondary' if c.pushed_at else 'btn-primary', year ~ '년 연봉조정의 등급 칸을 이 평가의 등급으로 바꿉니다. 진행할까요?') }}{% if c.status == '공개' %}{{ act('close', '마감') }}{% endif %}{% endif %}
+    {% if c.status != '준비' %}<a class="btn btn-sm btn-outline-secondary" href="/mgmt/appraisal/{{ year }}/result.csv"><i class="bi bi-download"></i> 결과 CSV</a>{% endif %}
+  </div>
+  {% if until %}<div class="small text-muted w-100">{{ c.published_at[:16] }} 공개 · 이의신청 {{ until }}까지{% if c.pushed_at %} · 연봉조정에 {{ c.pushed_at[:16] }} 넣음{% endif %}</div>{% endif %}
+</div></div>
+
+{% if c.status == '준비' and not door %}<div class="alert alert-warning py-2 small">평가지 접속 주소가 정해지지 않아 링크가 <b>{{ link_base }}</b> 로 나갑니다. 회사 밖에서는 열리지 않을 수 있습니다. 주소는 설정 › 메일 발송에서 넣습니다.</div>{% endif %}
+{% if problems %}<div class="alert alert-warning py-2"><details><summary>발송하기 전에 고칠 것 {{ problems|length }}건</summary><ul class="small mb-0 mt-2">{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></details></div>{% endif %}
+{% if dist %}<div class="d-flex gap-2 mb-3">{% for g in c.policy.grades %}<div class="card text-center px-3 py-1"><b>{{ dist.get(g.name, 0) }}명</b><span class="small text-muted">{{ g.name }}</span></div>{% endfor %}</div>{% endif %}
+
+{% for a in appeals %}
+<div class="card mb-3 {{ 'border-warning' if a.status == '접수' }}"><div class="card-header">이의신청 · {{ a.subject.snap.name }} <span class="badge text-bg-light border">{{ a.status }}</span> <span class="small text-muted">{{ a.created_at[:16] }}</span></div>
+  <div class="card-body"><div class="ap-text mb-2">{{ a.text }}</div>
+  {% if a.status == '접수' %}<form method="post" action="/mgmt/appraisal/appeal/{{ a.id }}" class="row g-2">
+    <div class="col-12"><label class="form-label small">본인에게 보일 답변</label><textarea class="form-control form-control-sm" name="reply" rows="2" required></textarea></div>
+    <div class="col-auto"><input class="form-control form-control-sm" name="score" inputmode="decimal" placeholder="바꿀 점수" aria-label="바꿀 점수"></div>
+    <div class="col-auto"><button class="btn btn-sm btn-primary" name="accept" value="1">받아들이고 점수 바꾸기</button> <button class="btn btn-sm btn-outline-secondary" name="accept" value="0">기각</button>
+      <a class="btn btn-sm btn-link" href="/mgmt/appraisal/person/{{ a.subject.id }}">평가 내용 보기</a></div></form>
+  {% else %}<div class="small text-muted">답변 ({{ a.decided_by }}, {{ a.decided_at[:16] }})</div><div class="ap-text">{{ a.reply }}</div>{% endif %}</div></div>
+{% endfor %}
+
+<details class="card mb-3" {{ 'open' if c.status == '준비' and not c.due }}><summary class="card-header">일정과 평가 기준{% if c.status != '준비' %} <span class="help">발송한 뒤에는 마감일만 바꿀 수 있습니다</span>{% endif %}</summary>
+<form method="post" action="/mgmt/appraisal/{{ year }}/do/setup" class="card-body">
+  <fieldset {{ 'disabled' if c.status in ('공개', '종료') }}>
+  <div class="row g-2 mb-3">{% for k, t in [('d0', '자기평가 마감'), ('d1', '1차 마감'), ('d2', '2차 마감'), ('d3', '3차 마감')] %}
+    <div class="col-6 col-md-3"><label class="form-label small">{{ t }}</label><input type="date" class="form-control form-control-sm" name="{{ k }}" value="{{ c.due.get(k, '') }}"></div>{% endfor %}</div>
+  <fieldset {{ 'disabled' if c.status != '준비' }}><div class="row g-3">
+    <div class="col-lg-6"><div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead><tr><th>직무군별 배점</th>{% for a in AREAS.values() %}<th class="text-end">{{ a }}</th>{% endfor %}</tr></thead><tbody>
+      {% for g, x in c.policy.groups.items() %}<tr><td>{{ x.name }}</td>{% for a in AREAS %}<td>{% if a in x.weights %}<input class="form-control form-control-sm text-end ap-num ms-auto" name="w_{{ g }}_{{ a }}" value="{{ x.weights[a] }}" inputmode="decimal" aria-label="{{ x.name }} {{ AREAS[a] }}">{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div></div>
+    <div class="col-lg-3"><div class="small fw-bold mb-1">차수별 반영 비율(%)</div>{% for n, ws in c.policy.stageWeights.items() %}<div class="d-flex gap-1 align-items-center mb-1"><span class="small text-nowrap me-1">{{ n }}명일 때</span>{% for w in ws %}<input class="form-control form-control-sm text-end ap-num" name="r_{{ n }}_{{ loop.index0 }}" value="{{ w }}" inputmode="decimal" aria-label="평가자 {{ n }}명일 때 {{ loop.index }}차 비율">{% endfor %}</div>{% endfor %}</div>
+    <div class="col-lg-3"><div class="small fw-bold mb-1">등급 기준(점 이상)</div><div class="d-flex flex-wrap gap-1">{% for g in c.policy.grades %}<div class="d-flex align-items-center gap-1"><span class="small">{{ g.name }}</span><input class="form-control form-control-sm text-end ap-num" name="g_{{ loop.index0 }}" value="{{ g.min }}" inputmode="decimal" aria-label="{{ g.name }} 등급 점수"></div>{% endfor %}</div>
+      <label class="small mt-2 d-flex align-items-center gap-1">이의신청 <input class="form-control form-control-sm text-end ap-num" name="appeal_days" value="{{ c.policy.appealDays }}" inputmode="numeric"> 일</label></div>
+  </div></fieldset>
+  <button class="btn btn-sm btn-primary mt-3">기준·일정 저장</button></fieldset>
+</form></details>
+
+<div class="d-flex align-items-center gap-2 mb-2"><h6 class="mb-0">대상 {{ total }}명</h6>
+  <form class="ms-auto" method="get"><input type="hidden" name="year" value="{{ year }}"><select class="form-select form-select-sm" name="department" aria-label="부서" data-autosubmit><option value="">모든 부서</option>{% for d in depts %}<option {{ 'selected' if d == department }}>{{ d }}</option>{% endfor %}</select></form></div>
+{% if c.status == '준비' %}
+<datalist id="apStaff">{% for s in staff %}<option value="{{ s }}">{% endfor %}</datalist>
+<form method="post" action="/mgmt/appraisal/{{ year }}/do/people" id="apPeople">
+<div class="card mb-2"><div class="card-body py-2 d-flex flex-wrap gap-2 align-items-end">
+  <div class="small w-100 text-muted">표시한 사람에게 한꺼번에 넣기 (비워 둔 칸은 그대로 둡니다)</div>
+  {% for n in (1, 2, 3) %}<input class="form-control form-control-sm ap-who" list="apStaff" data-bulk="l{{ n }}" placeholder="{{ n }}차 평가자" aria-label="{{ n }}차 평가자 한꺼번에">{% endfor %}
+  <select class="form-select form-select-sm ap-who" data-bulk="g" aria-label="직무군 한꺼번에"><option value="">직무군</option>{% for g, x in c.policy.groups.items() %}<option value="{{ g }}">{{ x.name }}</option>{% endfor %}</select>
+  <select class="form-select form-select-sm ap-who" data-bulk="j" aria-label="직무 한꺼번에"><option value="">직무</option>{% for j in c.library %}<option value="{{ j.key }}">{{ j.team }} · {{ j.name }}</option>{% endfor %}</select>
+  <button type="button" class="btn btn-sm btn-outline-primary" id="apFill">넣기</button><button class="btn btn-sm btn-primary ms-auto">대상자 저장</button></div></div>
+<div class="table-responsive card"><table class="table table-sm align-middle mb-0"><thead><tr><th><input type="checkbox" id="apAll" aria-label="모두 고르기"></th><th>이름</th><th>직무군</th><th>직무</th><th>1차 평가자</th><th>2차 평가자</th><th>3차 평가자</th><th class="text-nowrap">제외</th></tr></thead><tbody>
+{% for s in rows %}<tr data-row="{{ s.id }}"><td><input type="checkbox" class="ap-pick" aria-label="{{ s.snap.name }} 고르기"><input type="hidden" name="sid" value="{{ s.id }}"></td>
+  <td class="text-nowrap">{{ s.snap.name }} <span class="small text-muted">{{ s.snap.title or s.snap.rank }}</span><div class="small text-muted">{{ s.snap.dept }}</div></td>
+  <td><select class="form-select form-select-sm ap-job" name="g_{{ s.id }}" aria-label="직무군">{% for g, x in c.policy.groups.items() %}<option value="{{ g }}" {{ 'selected' if g == s.group_key }}>{{ x.name }}</option>{% endfor %}</select></td>
+  <td><select class="form-select form-select-sm ap-job" name="j_{{ s.id }}" aria-label="직무"><option value="">고르기</option>{% for j in c.library %}<option value="{{ j.key }}" {{ 'selected' if j.key == s.job_key }}>{{ j.team }} · {{ j.name }}</option>{% endfor %}</select></td>
+  {% for n in (1, 2, 3) %}<td><input class="form-control form-control-sm ap-who" list="apStaff" name="l{{ n }}_{{ s.id }}" value="{{ s.labels[n - 1] }}" aria-label="{{ n }}차 평가자"></td>{% endfor %}
+  <td class="text-center"><input type="checkbox" name="x_{{ s.id }}" value="1" {{ 'checked' if s.excluded }} aria-label="제외"></td></tr>{% endfor %}</tbody></table></div>
+</form>
+{% else %}
+<div class="table-responsive card"><table class="table table-sm align-middle mb-0" data-excel><thead><tr><th>이름</th><th>부서</th><th>평가자</th><th>진행</th><th>안내 메일</th><th class="text-end">점수</th><th>등급</th></tr></thead><tbody>
+{% for s in rows %}<tr class="{{ 'text-muted' if s.excluded }}"><td class="text-nowrap">{% if s.mine %}{{ s.snap.name }} <span class="small text-muted">(본인)</span>{% else %}<a href="/mgmt/appraisal/person/{{ s.id }}">{{ s.snap.name }}</a>{% endif %}</td><td class="small">{{ s.snap.dept }}</td>
+  <td class="small">{{ s.names|join(' → ') }}</td>
+  <td>{% if s.excluded %}제외{% else %}<span class="badge {{ 'text-bg-success' if s.step in ('done', 'final') else 'text-bg-light border' }}">{{ STEP[s.step] }}</span>{% if s.back_reason %} <span class="badge text-bg-warning">돌아옴</span>{% endif %}{% endif %}</td>
+  <td class="small">{% if s.link.mail_error %}<span class="text-danger">실패: {{ s.link.mail_error }}</span>{% elif s.link.mailed_at %}{{ s.link.mailed_at[5:16] }}{{ ' · 열어 봄' if s.link.opened_at }}{% endif %}</td>
+  <td class="text-end">{% if s.out %}{{ '%.2f'|format(s.out.score) }}{% if s.out.adjusted %} <span class="small text-muted">(산정 {{ '%.2f'|format(s.out.calc) }})</span>{% endif %}{% endif %}</td><td>{{ s.out.grade if s.out }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}<script nonce="{{ csp_nonce }}" src="/static/js/appraisal_admin.js?v={{ asset_v }}"></script>{% endblock %}

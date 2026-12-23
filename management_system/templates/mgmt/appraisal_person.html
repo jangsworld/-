@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% import "mgmt/_ap.html" as v %}
+{% block title %}{{ s.snap.name }} 인사평가{% endblock %}
+{% block page_title %}<i class="bi bi-clipboard-check me-2"></i>{{ s.snap.name }} · {{ c.year }}년 인사평가{% endblock %}
+{% block content %}
+{% set url = '/mgmt/appraisal/person/' ~ s.id %}
+<div class="mb-3"><a href="/mgmt/appraisal?year={{ c.year }}">← 목록</a></div>
+<div class="row g-3"><div class="col-lg-8">
+  {% for sh in sheets %}<div class="card mb-3"><div class="card-header">{{ '자기평가' if sh.stage == 0 else sh.stage ~ '차 평가 · ' ~ names[sh.stage - 1] }} <span class="small text-muted">{{ sh.submitted_at[:16] }} 제출</span></div>
+    <div class="card-body">{% if sh.stage == 0 %}{{ v.self_view(sh.body, c) }}{% else %}{{ v.review_view(sh, form, AREAS) }}{% endif %}</div></div>
+  {% else %}<div class="card"><div class="card-body text-muted">아직 제출된 평가지가 없습니다.</div></div>{% endfor %}
+</div><div class="col-lg-4">
+  <div class="card mb-3"><div class="card-body small">
+    <div>{{ s.snap.dept }} · {{ s.snap.rank }} {{ s.snap.title }}</div><div>{{ form.group }} · {{ c.jobs[s.job_key].name if s.job_key in c.jobs else '직무 없음' }}</div>
+    {% if c.jobs.get(s.job_key, {}).note %}<div class="text-warning-emphasis">{{ c.jobs[s.job_key].note }}</div>{% endif %}
+    <div>평가자: {{ names|join(' → ') }}</div><div>진행: <b>{{ '제외' if s.excluded else STEP[s.step] }}</b></div>
+    {% if s.back_reason %}<div class="text-danger">돌아온 이유: {{ s.back_reason }}</div>{% endif %}
+    {% if s.seen_at %}<div>본인 열람 {{ s.seen_at[:16] }}{% if s.ack_at %} · 확인 {{ s.ack_at[:16] }}{% endif %}</div>{% endif %}
+    {% if out %}<hr><div class="fs-5"><b>{{ '%.2f'|format(out.score) }}점 · {{ out.grade }}</b></div>
+      {% if out.adjusted %}<div>산정 {{ '%.2f'|format(out.calc) }}점에서 바뀜</div>{% endif %}
+      <div>차수별 {% for x in out.stages %}{{ '%.2f'|format(x) }}{% if not loop.last %} · {% endif %}{% endfor %}</div>
+      {% for a, x in out.areas.items() %}<div>{{ AREAS[a] }} {{ '%.2f'|format(x) }}</div>{% endfor %}{% endif %}</div></div>
+  {% if c.status == '진행' %}
+  {% if s.step == 'done' and not s.excluded %}
+  <form class="card mb-3" method="post" action="{{ url }}/adjust"><div class="card-header">점수 조정</div><div class="card-body">
+    {% if s.adjust %}<div class="small mb-2">{{ s.adjust.by }} {{ s.adjust.at[:16] }}: {{ s.adjust.reason }}</div>{% endif %}
+    <input class="form-control form-control-sm mb-2" name="score" inputmode="decimal" value="{{ s.adjust.score if s.adjust else '' }}" placeholder="조정 점수 (비우고 저장하면 조정 취소)" aria-label="조정 점수">
+    <textarea class="form-control form-control-sm mb-2" name="reason" rows="2" placeholder="이유" aria-label="조정 이유">{{ s.adjust.reason if s.adjust else '' }}</textarea><button class="btn btn-sm btn-primary">저장</button></div></form>
+  <form class="card mb-3" method="post" action="{{ url }}/reopen"><div class="card-header">마지막 평가자에게 다시 열기</div><div class="card-body">
+    <textarea class="form-control form-control-sm mb-2" name="reason" rows="2" placeholder="이유" aria-label="다시 여는 이유" required></textarea><button class="btn btn-sm btn-outline-secondary">다시 열기</button></div></form>
+  {% elif not s.excluded %}
+  <form class="mb-3" method="post" action="{{ url }}/remind"><button class="btn btn-sm btn-outline-primary w-100">지금 차례인 사람에게 메일 다시 보내기</button></form>
+  <form class="card mb-3" method="post" action="{{ url }}/line"><div class="card-header">평가자 바꾸기</div><div class="card-body">
+    <datalist id="apStaff">{% for x in staff %}<option value="{{ x }}">{% endfor %}</datalist>
+    {% for n in (1, 2, 3) %}<input class="form-control form-control-sm mb-1" list="apStaff" name="l{{ n }}" value="{{ labels[n - 1] }}" placeholder="{{ n }}차 평가자" aria-label="{{ n }}차 평가자">{% endfor %}
+    <input class="form-control form-control-sm mb-2" name="reason" placeholder="이유 (퇴사·휴직 등)" aria-label="바꾸는 이유" required><button class="btn btn-sm btn-outline-secondary">바꾸기</button></div></form>
+  {% endif %}
+  <form class="card" method="post" action="{{ url }}/exclude"><div class="card-header">{{ '다시 포함' if s.excluded else '대상에서 제외' }}</div><div class="card-body">
+    {% if not s.excluded %}<input class="form-control form-control-sm mb-2" name="reason" placeholder="이유" aria-label="제외하는 이유" required>{% endif %}<button class="btn btn-sm btn-outline-secondary">{{ '다시 포함' if s.excluded else '제외' }}</button></div></form>
+  {% endif %}
+</div></div>
+{% endblock %}

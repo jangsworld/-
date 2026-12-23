@@ -1,0 +1,2 @@
+<div class="ap-bar card"><div class="card-body py-2 d-flex align-items-center gap-2 flex-wrap"><div class="small">{% if stage %}내 점수 <b id="apScore">{{ '%.2f점'|format(score) if score is not none else '-' }}</b> · {% endif %}<span id="apState" role="status">쓰는 대로 저장됩니다</span></div>
+  <button class="btn btn-primary ms-auto" id="apSubmit">제출하기</button><ul class="small text-danger mb-0 w-100 d-none" id="apProblems"></ul></div></div>

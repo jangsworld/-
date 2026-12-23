@@ -1,0 +1,2 @@
+<script type="application/json" id="apData" nonce="{{ csp_nonce }}">{{ {'url': '/appraisal/' ~ token ~ '/s/' ~ s.id, 'rev': rev, 'csrf': csrf_token, 'goals': body.goals if body and stage == 0 else []}|tojson }}</script>
+<script nonce="{{ csp_nonce }}" src="/static/js/appraisal.js?v={{ asset_v }}"></script>

@@ -1,0 +1,25 @@
+{% extends "sign/_base.html" %}
+{% import "mgmt/_ap.html" as v %}
+{% block title %}{{ s.snap.name }} 평가{% endblock %}
+{% block content %}
+<div class="mb-2"><a href="/appraisal/{{ token }}">← 처음으로</a></div>
+<h5>{{ s.snap.name }} <span class="small text-muted">{{ s.snap.dept }} {{ s.snap.rank }} · {{ stage }}차 평가</span></h5>
+{% if s.back_reason and edit %}<div class="alert alert-warning"><b>다시 확인해 달라고 돌아왔습니다.</b><div class="ap-text">{{ s.back_reason }}</div></div>{% endif %}
+{% for sh in sheets %}<details class="card mb-3" {{ 'open' if sh.stage == 0 }}><summary class="card-header">{{ '본인이 쓴 자기평가' if sh.stage == 0 else sh.stage ~ '차 평가' }}</summary><div class="card-body">{% if sh.stage == 0 %}{{ v.self_view(sh.body, c) }}{% else %}{{ v.review_view(sh, form, AREAS) }}{% endif %}</div></details>{% endfor %}
+{% if edit %}
+<div id="apForm" data-kind="review">
+{% for area, w in form.weights.items() if w and form["items"][area] %}<div class="card mb-3"><div class="card-header">{{ AREAS[area] }} <span class="badge text-bg-light border">{{ w }}%</span></div><div class="card-body">
+  {% for i in form["items"][area] %}{% set p = body.points.get(i.id) if body else none %}<fieldset class="ap-item" data-item="{{ i.id }}"><legend class="fs-6 fw-bold mb-0">{{ i.name }}{% if area == 'kpi' %} <span class="small text-muted fw-normal">비중 {{ i.weight }}%</span>{% endif %}</legend>
+    {% if area != 'kpi' %}<div class="small text-muted">{{ i.def }}</div>{% endif %}
+    {% if i.levels %}<details class="small"><summary>점수 기준</summary><ul class="mb-1">{% for l in i.levels if l %}<li>{{ 6 - loop.index }}점: {{ l }}</li>{% endfor %}</ul></details>{% elif i.ind %}<details class="small"><summary>행동지표</summary><ul class="mb-1">{% for l in i.ind %}<li>{{ l }}</li>{% endfor %}</ul></details>{% endif %}
+    <div class="ap-rate my-2">{% for n in (5, 4, 3, 2, 1) %}<input type="radio" class="btn-check" name="p_{{ i.id }}" id="p_{{ i.id }}_{{ n }}" value="{{ n }}" {{ 'checked' if p == n }}><label class="btn btn-sm btn-outline-primary" for="p_{{ i.id }}_{{ n }}">{{ n }} {{ SCALE[n] }}</label>{% endfor %}
+      {% if area == 'job' %}<input type="radio" class="btn-check" name="p_{{ i.id }}" id="p_{{ i.id }}_na" value="na" {{ 'checked' if p == 'na' }}><label class="btn btn-sm btn-outline-secondary" for="p_{{ i.id }}_na">해당 없음</label>{% endif %}</div>
+    <textarea class="form-control form-control-sm" data-reason rows="1" maxlength="1000" placeholder="근거 (5점·1점{{ '·해당 없음' if area == 'job' }}은 꼭 적어 주세요)" aria-label="{{ i.name }} 근거">{{ body.reasons.get(i.id, '') if body else '' }}</textarea></fieldset>{% endfor %}</div></div>{% endfor %}
+<div class="card mb-3"><div class="card-body"><label class="form-label" for="memo">평가 의견 <span class="text-danger">*</span></label><div class="help mb-1">다음 평가자와 경영관리팀이 봅니다. 본인에게는 보이지 않습니다.</div><textarea class="form-control mb-3" id="memo" rows="3" maxlength="3000">{{ body.memo or '' }}</textarea>
+  <label class="form-label" for="feedback">본인에게 전할 말 <span class="text-danger">*</span></label><div class="help mb-1">결과를 공개할 때 본인에게 그대로 보입니다.</div><textarea class="form-control" id="feedback" rows="3" maxlength="3000">{{ body.feedback or '' }}</textarea></div></div>
+</div>
+<details class="card mb-3"><summary class="card-header">{{ '본인에게' if stage == 1 else (stage - 1) ~ '차 평가자에게' }} 돌려보내기</summary><div class="card-body"><textarea class="form-control mb-2" id="apReason" rows="2" maxlength="500" aria-label="돌려보내는 이유" placeholder="이유"></textarea><button class="btn btn-sm btn-outline-secondary" data-ap="return" data-ask="돌려보낼까요?">돌려보내기</button></div></details>
+{% include "sign/_ap_bar.html" %}
+{% endif %}
+{% endblock %}
+{% block scripts %}{% include "sign/_ap_js.html" %}{% endblock %}

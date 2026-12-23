@@ -117,7 +117,7 @@ META = {
 }
 CHILD = {"ga_company_history": "갱신 이력", "hr_doc_mails": "메일 기록", "hr_sign_requests": "서명 요청", "ga_vehicle_photos": "점검 사진", "ga_vehicle_assign": "사용자 이력", "employee_rrn": "주민번호", "employee_payroll": "급여 정보",
          "employee_qualifications": "자격", "employee_checks": "체크", "leave_records": "휴가 기록", "leave_adjust": "연차 조정", "leave_promotions": "연차 촉진", "leave_plans": "연차 계획", "leave_status": "연차 현황",
-         "compliance_done": "처리 기록", "training_targets": "교육 대상", "review_items": "평가", "offboard_checks": "체크", "offboard_mails": "안내 메일", "onboard_checks": "체크", "onboard_mails": "안내 메일"}
+         "compliance_done": "처리 기록", "training_targets": "교육 대상", "review_items": "평가", "ap_subjects": "인사평가", "ap_links": "인사평가 링크", "offboard_checks": "체크", "offboard_mails": "안내 메일", "onboard_checks": "체크", "onboard_mails": "안내 메일"}
 
 
 def label(table: str) -> str:

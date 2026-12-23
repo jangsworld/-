@@ -40,6 +40,7 @@ from app.modules.ga.fleet_routes import router as fleet_router, public_router as
 from app.modules.ga import repo as ga_repo
 from app.modules.mgmt import fin as mgmt_fin
 from app.modules.mgmt.routes import router as mgmt_router, company_router
+from app.modules.mgmt.appraisal_routes import router as appraisal_router, public_router as appraisal_public_router
 from app.security import auth
 from app.security.middleware import SecurityMiddleware, BodyLimitMiddleware
 from app.security.crypto import enc
@@ -141,6 +142,8 @@ app.include_router(hr_router)
 app.include_router(sign_router)
 app.include_router(files_router)
 app.include_router(trash_router)
+app.include_router(appraisal_router)
+app.include_router(appraisal_public_router)
 app.include_router(mgmt_router)
 app.include_router(company_router)        # /ga/company: 일반 총무 경로보다 먼저
 app.include_router(fleet_router)          # /ga/vehicles/labels 등: 일반 차량 경로보다 먼저
@@ -270,6 +273,15 @@ MAIL_FIELDS = ("mail_host", "mail_port", "mail_user", "mail_from_name", "mail_fr
 @app.post("/settings/mail")
 async def settings_mail(request: Request):
     form = await request.form()
+    if "appraisal_url" in form:
+        from app.security import door
+        try:
+            new = door.clean_url(str(form["appraisal_url"]))
+        except ValueError as ex:
+            return _settings_redirect(f"평가지 접속 주소: {ex}", "mail")
+        if new != door.url():
+            set_setting("appraisal_url", new)
+            audit("system", "평가지 접속 주소 변경", new or "비움(닫음)")
     for k in MAIL_FIELDS:
         if k in form:
             set_setting(k, str(form[k]).strip())

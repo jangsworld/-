@@ -1,0 +1,13 @@
+{% extends "sign/_base.html" %}
+{% block title %}인사평가{% endblock %}
+{% block content %}
+<form method="post" action="/appraisal/{{ token }}/code" class="card mx-auto" style="max-width:420px"><div class="card-body p-4">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <h5 class="mb-3">본인 확인</h5>
+  {% if error %}<div class="alert alert-danger small py-2">{{ error }}</div>{% endif %}
+  {% if sent %}<label class="form-label small" for="code">{{ mail }} 로 보낸 인증번호 6자리</label>
+  <input class="form-control mb-2" id="code" name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" autofocus>
+  <button class="btn btn-primary w-100">확인</button><div class="help mt-2">5분 안에 넣어 주세요. 번호를 다시 받으려면 칸을 비우고 [확인]을 누르세요.</div>
+  {% else %}<p class="small">평가 내용을 지키기 위해 <b>{{ mail }}</b> 로 인증번호를 보냅니다.</p><button class="btn btn-primary w-100">인증번호 받기</button>{% endif %}
+</div></form>
+{% endblock %}

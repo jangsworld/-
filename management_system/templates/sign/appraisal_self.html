@@ -1,0 +1,33 @@
+{% extends "sign/_base.html" %}
+{% import "mgmt/_ap.html" as v %}
+{% block title %}내 평가{% endblock %}
+{% block content %}
+<div class="mb-2"><a href="/appraisal/{{ token }}">← 처음으로</a></div>
+<h5>{{ s.snap.name }}님 · {{ c.year }}년 {{ '평가 결과' if result else '자기평가' }}</h5>
+<div class="small text-muted mb-3">평가 기간 {{ c.date_from }} ~ {{ c.date_to }}{% if edit and c.due.d0 %} · 마감 {{ c.due.d0 }}{% endif %}</div>
+{% if result %}
+<div class="card mb-3"><div class="card-body"><div class="fs-3 fw-bold text-primary">{{ result.grade }} <span class="fs-5 text-body">{{ '%.2f'|format(result.score) }}점</span></div>
+  {% for a, x in result.areas.items() %}<div class="d-flex small mt-2"><span>{{ AREAS[a] }}</span><b class="ms-auto">{{ '%.2f'|format(x) }}</b></div><div class="progress" style="height:8px"><div class="progress-bar" style="width:{{ x }}%"></div></div>{% endfor %}
+  {% if result.adjusted %}<div class="help mt-2">회사 조정이 반영된 최종 점수입니다. 영역별 점수는 조정 전 점수입니다.</div>{% endif %}</div></div>
+<div class="card mb-3"><div class="card-header">평가자가 전하는 말</div><div class="card-body">{% for i, t in feedback %}<div class="small text-muted">{{ i }}차 평가자</div><div class="ap-text mb-2">{{ t }}</div>{% endfor %}
+  {% if s.ack_at %}<div class="small text-success">{{ s.ack_at[:16] }} 결과를 확인했습니다</div>{% else %}<button class="btn btn-sm btn-primary" data-ap="ack">결과를 확인했습니다</button>{% endif %}</div></div>
+{% if appeal %}<div class="card mb-3"><div class="card-header">이의신청 <span class="badge text-bg-light border">{{ appeal.status }}</span></div><div class="card-body"><div class="ap-text">{{ appeal.text }}</div>{% if appeal.reply %}<hr><div class="small text-muted">답변</div><div class="ap-text">{{ appeal.reply }}</div>{% endif %}</div></div>
+{% elif can_appeal %}<details class="card mb-3"><summary class="card-header">이의신청 ({{ until }}까지)</summary><div class="card-body"><textarea class="form-control mb-2" id="apReason" rows="4" maxlength="3000" aria-label="이의 내용" placeholder="사실과 다른 부분과 확인할 수 있는 자료를 적어 주세요. 한 번만 신청할 수 있습니다."></textarea><button class="btn btn-sm btn-outline-primary" data-ap="appeal" data-ask="이의신청을 보낼까요? 보낸 뒤에는 고칠 수 없습니다.">이의신청 보내기</button></div></details>{% endif %}
+{% endif %}
+{% if edit %}
+{% if s.back_reason %}<div class="alert alert-warning"><b>평가자가 다시 써 달라고 했습니다.</b><div class="ap-text">{{ s.back_reason }}</div></div>{% endif %}
+<div id="apForm" data-kind="self">
+  <div class="card mb-3"><div class="card-header">올해의 주요 성과</div><div class="card-body">
+    <p class="small text-muted">가장 중요한 일부터 적고, 비중의 합계를 100%로 맞춰 주세요. 숫자로 말할 수 있으면 숫자로, 확인할 수 있는 자료가 있으면 이름을 함께 적어 주세요.</p>
+    {% if job.kpis %}<details class="small mb-2"><summary>{{ job.name }} 직무의 성과 예시</summary><ul>{% for k in job.kpis %}<li><b>{{ k.name }}</b> {{ k.def }}</li>{% endfor %}</ul></details>{% endif %}
+    <div id="apGoals"></div>
+    <div class="d-flex align-items-center"><button type="button" class="btn btn-sm btn-light border" id="apAdd"><i class="bi bi-plus"></i> 성과 추가</button><span class="ms-auto small">비중 합계 <b id="apSum">0</b>%</span></div></div></div>
+  <div class="card mb-3"><div class="card-header">돌아보기</div><div class="card-body">
+    {% if job.comps %}<details class="small mb-2"><summary>내 직무에서 보는 역량</summary><ul>{% for x in job.comps %}<li><b>{{ x.name }}</b> {{ x.def }}</li>{% endfor %}</ul></details>{% endif %}
+    {% for q in c.policy.questions %}<div class="mb-3"><label class="form-label mb-0" for="{{ q.id }}">{{ q.title }}{% if q.required %} <span class="text-danger">*</span>{% endif %}</label><div class="help mb-1">{{ q.help }}</div>
+      <textarea class="form-control" id="{{ q.id }}" data-narr="{{ q.id }}" rows="3" maxlength="3000">{{ body.narr[q.id] if body and body.narr.get(q.id) else '' }}</textarea></div>{% endfor %}</div></div>
+</div>
+{% include "sign/_ap_bar.html" %}
+{% elif body %}<details class="card" {{ 'open' if not result }}><summary class="card-header">내가 쓴 자기평가</summary><div class="card-body">{{ v.self_view(body, c) }}</div></details>{% endif %}
+{% endblock %}
+{% block scripts %}{% include "sign/_ap_js.html" %}{% endblock %}

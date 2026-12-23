@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% import "mgmt/_m.html" as m %}
-{% block title %}인사평가·연봉조정{% endblock %}
-{% block page_title %}<i class="bi bi-clipboard-data me-2"></i>인사평가·연봉조정{% endblock %}
+{% block title %}연봉조정{% endblock %}
+{% block page_title %}<i class="bi bi-clipboard-data me-2"></i>연봉조정{% endblock %}
 {% macro p1(v) %}{{ ('%.1f'|format(v) ~ '%') if v is not none else '-' }}{% endmacro %}
 {% macro p2(v) %}{{ ('%.2f'|format(v) ~ '%') if v is not none else '-' }}{% endmacro %}
 {% block content %}

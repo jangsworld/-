@@ -923,6 +923,68 @@ CREATE TABLE IF NOT EXISTS review_items (              -- 직원별 평가·최�
     updated_at   TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     UNIQUE(cycle_id, employee_id)
 );
+CREATE TABLE IF NOT EXISTS ap_cycles (                 -- 인사평가(평가지 발송) 연도별
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    year         INTEGER NOT NULL UNIQUE,
+    date_from    TEXT NOT NULL, date_to TEXT NOT NULL,
+    due          TEXT,                               -- JSON {d0:자기평가, d1~d3:차수별 마감}
+    policy       TEXT NOT NULL,                      -- JSON 배점·비율·등급·문항 (발송하면 고정)
+    library      TEXT NOT NULL,                      -- JSON 직무별 역량 항목 (그 해 것으로 보관)
+    status       TEXT NOT NULL DEFAULT '준비',        -- 준비/진행/공개/종료
+    opened_at    TEXT, published_at TEXT, pushed_at TEXT,
+    created_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS ap_subjects (               -- 평가 대상자
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    cycle_id     INTEGER NOT NULL REFERENCES ap_cycles(id) ON DELETE CASCADE,
+    employee_id  INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    snap         TEXT NOT NULL,                      -- JSON 당시 부서·직급·직책
+    line         TEXT NOT NULL,                      -- JSON 1~3차 평가자 employees.id
+    group_key    TEXT NOT NULL, job_key TEXT,
+    step         TEXT NOT NULL DEFAULT 's0',         -- s0 본인, s1~s3 평가자, done 평가 완료, final 확정
+    excluded     INTEGER NOT NULL DEFAULT 0,
+    back_reason  TEXT, adjust TEXT, result TEXT,     -- 암호화
+    seen_at      TEXT, ack_at TEXT,
+    UNIQUE(cycle_id, employee_id)
+);
+CREATE TABLE IF NOT EXISTS ap_sheets (                 -- 평가지 (0 본인, 1~3 평가자)
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject_id   INTEGER NOT NULL REFERENCES ap_subjects(id) ON DELETE CASCADE,
+    stage        INTEGER NOT NULL,
+    writer_id    INTEGER NOT NULL,
+    body         TEXT NOT NULL,                      -- 암호화 JSON
+    rev          INTEGER NOT NULL DEFAULT 1,
+    status       TEXT NOT NULL DEFAULT '작성중',      -- 작성중/제출
+    updated_at   TEXT, submitted_at TEXT,
+    UNIQUE(subject_id, stage)
+);
+CREATE TABLE IF NOT EXISTS ap_history (                -- 제출·돌려보냄 때의 내용
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject_id   INTEGER NOT NULL REFERENCES ap_subjects(id) ON DELETE CASCADE,
+    stage        INTEGER NOT NULL, action TEXT NOT NULL,
+    body         TEXT, reason TEXT,                  -- 암호화
+    created_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS ap_links (                  -- 사람마다 하나인 평가 링크
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    cycle_id     INTEGER NOT NULL REFERENCES ap_cycles(id) ON DELETE CASCADE,
+    employee_id  INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    token_hash   TEXT NOT NULL UNIQUE,
+    token        TEXT NOT NULL,                      -- 암호화 (다시 보내기용)
+    code_mac     TEXT, code_expires TEXT, code_fails INTEGER NOT NULL DEFAULT 0,
+    code_sent_at TEXT, code_count INTEGER NOT NULL DEFAULT 0,
+    session_hash TEXT, session_expires TEXT,
+    mailed_at    TEXT, mail_error TEXT, opened_at TEXT,
+    UNIQUE(cycle_id, employee_id)
+);
+CREATE TABLE IF NOT EXISTS ap_appeals (                -- 이의신청 (한 사람 한 번)
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject_id   INTEGER NOT NULL UNIQUE REFERENCES ap_subjects(id) ON DELETE CASCADE,
+    text         TEXT NOT NULL, reply TEXT,          -- 암호화
+    status       TEXT NOT NULL DEFAULT '접수',        -- 접수/받아들임/기각
+    created_at   TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    decided_by   TEXT, decided_at TEXT
+);
 CREATE TABLE IF NOT EXISTS incentive_years (           -- 인센티브 연간 총예산
     year   INTEGER PRIMARY KEY,
     total  INTEGER NOT NULL DEFAULT 0,

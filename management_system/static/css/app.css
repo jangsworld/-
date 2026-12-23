@@ -394,3 +394,18 @@ a.fx-name { color: #1d2b3a; text-decoration: none; } a.fx-name:hover { text-deco
 .idle-bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 1200; display: flex; gap: .8rem; align-items: center; max-width: min(560px, calc(100vw - 24px));
   padding: .7rem 1rem; border-radius: 12px; background: #fff; border: 1px solid #f0c36d; box-shadow: 0 8px 28px rgba(20, 40, 70, .22); font-size: .92rem; }
 .idle-bar[hidden] { display: none; }
+
+/* 인사평가 */
+.ap-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.ap-num{width:58px}
+.ap-who{width:auto;min-width:130px;max-width:190px}
+.ap-job{min-width:130px}
+.ap-goal{border-bottom:1px solid #dee2e6;padding-bottom:12px;margin-bottom:12px}
+.ap-goal .ap-w{width:110px;flex:none}
+.ap-item{border-bottom:1px solid #dee2e6;padding-bottom:14px;margin-bottom:14px}
+.ap-item:last-child{border-bottom:0;margin-bottom:0;padding-bottom:0}
+.ap-rate{display:flex;flex-wrap:wrap;gap:6px}
+.ap-bar{position:sticky;bottom:8px;z-index:5;box-shadow:0 2px 12px rgba(0,0,0,.15)}
+summary.card-header{cursor:pointer}
+#apPeople table .ap-who{min-width:0;width:100%}
+#apPeople table .ap-job{min-width:138px}

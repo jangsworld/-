@@ -47,7 +47,8 @@ MODULES = [
     {
         "key": "mgmt", "name": "경영관리", "icon": "bi-bar-chart-line-fill", "ready": True,
         "menus": [
-            {"key": "mgmt.review", "restricted": True, "name": "인사평가·연봉조정", "icon": "bi-clipboard-data", "url": "/mgmt/review"},
+            {"key": "mgmt.appraisal", "restricted": True, "name": "인사평가", "icon": "bi-clipboard-check", "url": "/mgmt/appraisal"},
+            {"key": "mgmt.review", "restricted": True, "name": "연봉조정", "icon": "bi-clipboard-data", "url": "/mgmt/review"},
             {"key": "mgmt.incentive", "restricted": True, "name": "인센티브 예산", "icon": "bi-piggy-bank", "url": "/mgmt/incentive"},
         ],
     },

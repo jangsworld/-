@@ -11,11 +11,12 @@ from starlette.responses import JSONResponse, PlainTextResponse, RedirectRespons
 
 from app.config import settings
 from app.db import current_actor
-from app.security import auth
+from app.security import auth, door
 
 PUBLIC_PREFIXES = ("/static/", "/login", "/healthz", "/favicon.ico", "/sign/",  # /sign/: 직원 전자서명 (토큰+본인확인)
                    "/q/",            # /q/: 자산 라벨 QR 기본 정보 (무작위 열쇠, 금액·이력 제외)
                    "/leave-plan/",   # /leave-plan/: 직원 연차 사용계획 회신 (토큰+생년월일)
+                   "/appraisal/",    # /appraisal/: 인사평가 평가지 (토큰+메일 인증번호)
                    "/vq/",           # /vq/: 차량 QR — 점검 사진·파손 신고 (무작위 열쇠 + 이름·생년월일)
                    "/robot/ecount/")  # 이카운트 로봇: 로그인 없이 '로봇 열쇠'로만 (경로 안에서 열쇠·HTTPS 확인, 요청한 직원 1명 값만)
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -133,6 +134,8 @@ def body_limit(path: str) -> int:
     """경로별 요청 본문 한도(바이트)."""
     if path.startswith("/login"):
         return 64 * 1024                                   # 로그인·인증번호 요청은 몇 KB 면 충분
+    if path.startswith("/appraisal/"):
+        return 512 * 1024                                  # 평가지: 글만 보냄
     if (path.startswith("/files/") and path.endswith("/upload")) or path in ("/ga/contracts/save", "/ga/company/save"):
         return 200 * 1024 * 1024                           # 붙임 서류 여러 개 (한 개 크기는 저장할 때 확인)
     photo_up = path.startswith(("/ga/assets/", "/vq/")) or (path.startswith("/ga/vehicles/") and path.endswith("/photo"))
@@ -211,9 +214,12 @@ class SecurityMiddleware(BaseHTTPMiddleware):
             request.scope["scheme"] = "https"      # 메일 링크·QR 주소도 https 로
         request.state.user = None
         request.state.session = None
-        ip = client_ip(request)
-        request.state.ip = ip
         path = request.url.path
+        request.state.door = door.entered(request)      # 회사 도메인으로 온 요청: 평가지만
+        if request.state.door and not door.allowed(request):
+            return PlainTextResponse("Not Found", status_code=404, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+        ip = door.client_ip(request) if request.state.door else client_ip(request)
+        request.state.ip = ip
 
         # 업로드 크기 제한: 길이 표시가 있으면 여기서 바로, 없으면 BodyLimitMiddleware 가 받은 만큼 세어 끊음
         cl = request.headers.get("content-length")
@@ -223,7 +229,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
             return PlainTextResponse("요청이 너무 많습니다. 잠시 후 다시 시도하세요", status_code=429)
 
         is_public = path.startswith(PUBLIC_PREFIXES)
-        token = request.cookies.get(auth.COOKIE_NAME)
+        token = None if request.state.door else request.cookies.get(auth.COOKIE_NAME)     # 도메인 쪽에서는 BMS 로그인을 쓰지 않음
         sess, user = auth.load_session(token)
         request.state.user, request.state.session = user, sess
         # 로그인 절차(2단계 인증·비밀번호 변경)를 모두 마친 사용자만 메뉴·이름을 화면에 보임
@@ -309,5 +315,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         if not path.startswith("/static/"):
             h["Cache-Control"] = "no-store"  # 개인정보 화면을 브라우저·프록시 캐시에 남기지 않음
             h["Pragma"] = "no-cache"
+            if getattr(request.state, "door", False):
+                h["Cache-Control"] = "no-store, no-transform"      # Cloudflare 가 화면 속 메일 주소를 바꾸지 않게
         if "server" in h:
             del h["server"]

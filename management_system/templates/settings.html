@@ -125,6 +125,8 @@
         <div class="col-md-4"><label class="form-label small">기본 참조(CC)</label><input class="form-control form-control-sm" name="mail_cc" value="{{ s.mail_cc or '' }}" placeholder="계약서·증명서 메일에 함께 참조됩니다"></div>
         <div class="col-md-4"><label class="form-label small">회신 주소(선택)</label><input class="form-control form-control-sm" type="email" name="mail_reply_to" value="{{ s.mail_reply_to or '' }}"></div>
         <div class="col-md-4"><label class="form-label small">직원 접속 주소 (전자서명 링크)</label><input class="form-control form-control-sm" name="public_url" value="{{ s.public_url or '' }}" placeholder="https://bms.회사도메인"></div>
+        <div class="col-md-4"><label class="form-label small">평가지 접속 주소 (인사평가 전용)</label><input class="form-control form-control-sm" name="appraisal_url" value="{{ s.appraisal_url or '' }}" placeholder="https://eval.회사도메인">
+          <div class="help">이 주소로는 평가지만 열립니다. 비우면 바로 닫힙니다.</div></div>
         <div class="col-12"><label class="form-label small">메일 서명 (본문 끝에 붙음)</label><textarea class="form-control form-control-sm" name="mail_signature" rows="2">{{ s.mail_signature or '' }}</textarea></div>
       </div>
       <div class="card-footer d-flex gap-2 align-items-center">

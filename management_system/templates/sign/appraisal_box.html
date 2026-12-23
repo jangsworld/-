@@ -1,0 +1,13 @@
+{% extends "sign/_base.html" %}
+{% block title %}인사평가{% endblock %}
+{% block content %}
+<h5 class="mb-3">{{ me.name }}님의 {{ c.year }}년 인사평가</h5>
+{% if mine %}<a class="card mb-3 text-decoration-none text-reset" href="/appraisal/{{ token }}/s/{{ mine.id }}"><div class="card-body d-flex align-items-center gap-2">
+  <div><b>내 평가</b><div class="small text-muted">{% if c.status in ('공개', '종료') %}결과가 나왔습니다{% elif mine.step == 's0' %}자기평가를 작성해 주세요{% if c.due.d0 %} · 마감 {{ c.due.d0 }}{% endif %}{% else %}제출했습니다 · {{ STEP[mine.step] }}{% endif %}</div></div>
+  <span class="ms-auto text-nowrap btn btn-sm {{ 'btn-primary' if mine.step == 's0' or c.status == '공개' else 'btn-outline-secondary' }}">{{ '결과 보기' if c.status in ('공개', '종료') else '작성하기' if mine.step == 's0' else '보기' }}</span></div></a>{% endif %}
+{% if others %}<div class="card"><div class="card-header">내가 평가할 사람 {{ others|length }}명</div><ul class="list-group list-group-flush">
+{% for s in others %}<li class="list-group-item d-flex align-items-center gap-2"><div><b>{{ s.snap.name }}</b> <span class="small text-muted">{{ s.snap.dept }} {{ s.snap.rank }}</span><div class="small text-muted">{{ s.stage }}차 평가 · {{ s.state }}{% if s.turn and s.back_reason %} · 돌아옴{% endif %}{% if s.turn and c.due.get('d' ~ s.stage) %} · 마감 {{ c.due['d' ~ s.stage] }}{% endif %}</div></div>
+  {% if s.turn or s.state == '제출함' %}<a class="ms-auto btn btn-sm text-nowrap {{ 'btn-primary' if s.turn else 'btn-outline-secondary' }}" href="/appraisal/{{ token }}/s/{{ s.id }}">{{ '평가하기' if s.turn else '보기' }}</a>{% endif %}</li>{% endfor %}</ul></div>{% endif %}
+{% if not mine and not others %}<div class="card"><div class="card-body text-muted">지금 하실 일이 없습니다.</div></div>{% endif %}
+<details class="card mt-3"><summary class="card-header">평가 안내</summary><div class="card-body small">{% for g in c.policy.guide %}<b>{{ g.title }}</b><ul>{% for l in g.lines %}<li>{{ l }}</li>{% endfor %}</ul>{% endfor %}</div></details>
+{% endblock %}

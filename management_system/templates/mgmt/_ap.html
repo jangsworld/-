@@ -1,0 +1,19 @@
+{# 인사평가: 제출된 평가지 보기 (경영관리팀·평가자 화면이 함께 씀) #}
+{% macro self_view(body, c) %}
+{% for g in body.goals %}
+<div class="border-bottom pb-2 mb-2"><div class="d-flex gap-2"><b>{{ g.name }}</b><span class="badge text-bg-light border ms-auto">비중 {{ g.weight }}%</span></div>
+  <div class="ap-text">{{ g.result }}</div></div>
+{% endfor %}
+{% for q in c.policy.questions if body.narr.get(q.id) %}
+<div class="mb-2"><div class="small text-muted">{{ q.title }}</div><div class="ap-text">{{ body.narr[q.id] }}</div></div>
+{% endfor %}
+{% endmacro %}
+{% macro review_view(sh, form, AREAS) %}
+<div class="table-responsive"><table class="table table-sm mb-2"><tbody>
+{% for area, w in form.weights.items() if w %}{% for i in form["items"][area] %}
+<tr><td class="text-muted small text-nowrap">{{ AREAS[area] }}</td><td>{{ i.name }}{% if sh.body.reasons.get(i.id) %}<div class="small text-muted ap-text">{{ sh.body.reasons[i.id] }}</div>{% endif %}</td>
+  <td class="text-end text-nowrap">{% set p = sh.body.points.get(i.id) %}{{ '해당 없음' if p == 'na' else (p ~ '점' if p else '-') }}</td></tr>
+{% endfor %}{% endfor %}</tbody></table></div>
+<div class="small text-muted">평가 의견</div><div class="ap-text mb-2">{{ sh.body.memo }}</div>
+<div class="small text-muted">본인에게 전할 말</div><div class="ap-text">{{ sh.body.feedback }}</div>
+{% endmacro %}
